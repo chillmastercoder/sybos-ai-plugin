@@ -424,6 +424,10 @@ npm run build
 node dist/index.js   # MCP-Server über stdio
 ```
 
+## Lizenz
+
+Dieses Projekt steht unter der **MIT-Lizenz**. Siehe [LICENSE](LICENSE).
+
 ## Projektstruktur
 
 ```text
@@ -438,4 +442,5 @@ src/
   sybos/eventRead.ts     Veranstaltungen suchen und Details/Teilnehmer/Material lesen
   cli/login.ts           optionale Anmeldung im Terminal
 opencode.json            lokale MCP-Einbindung
+LICENSE                  MIT-Lizenz
 ```
