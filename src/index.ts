@@ -8,16 +8,17 @@ import { readPersonalList } from "./sybos/personList.js";
 import { PERSON_SECTIONS, readPerson } from "./sybos/personGet.js";
 import { addParticipants, createEvent, eventUrl, readEventOptions } from "./sybos/eventCreate.js";
 import { addMaterialToEvent } from "./sybos/eventMaterial.js";
+import { readMaterialList } from "./sybos/materialList.js";
 import { EVENT_GET_SECTIONS, readEvent, readEventList } from "./sybos/eventRead.js";
 import { startViewer, type ViewerHandle } from "./viewer.js";
 
 const browser = new SybosBrowser();
 
 const server = new McpServer(
-  { name: "sybos-mcp", version: "0.6.0" },
+  { name: "sybos-mcp", version: "0.7.0" },
   {
     instructions: [
-      "Lokaler Zugriff auf syBOS (OÖ Feuerwehren) über Chrome. Automatisierte Aufrufe laufen standardmäßig unsichtbar im Hintergrund (headless), damit kein Fenster den Fokus nimmt. Nur sybos_login öffnet bei Bedarf ein sichtbares Chrome-Fenster für Passwort und TOTP und schließt es nach erfolgreicher Anmeldung wieder. Lesende Werkzeuge: sybos_auth_status, sybos_login, sybos_person_list, sybos_person_get, sybos_event_options, sybos_event_list, sybos_event_get. Schreibende Werkzeuge: sybos_event_create (Veranstaltung inkl. Teilnehmer und optional Material anlegen), sybos_event_add_participants (weitere Teilnehmer zu einer bestehenden Veranstaltung hinzufügen) und sybos_event_add_material (Material zu einer bestehenden Veranstaltung hinzufügen).",
+      "Lokaler Zugriff auf syBOS (OÖ Feuerwehren) über Chrome. Automatisierte Aufrufe laufen standardmäßig unsichtbar im Hintergrund (headless), damit kein Fenster den Fokus nimmt. Nur sybos_login öffnet bei Bedarf ein sichtbares Chrome-Fenster für Passwort und TOTP und schließt es nach erfolgreicher Anmeldung wieder. Lesende Werkzeuge: sybos_auth_status, sybos_login, sybos_person_list, sybos_person_get, sybos_event_options, sybos_event_list, sybos_event_get, sybos_material_list. Schreibende Werkzeuge: sybos_event_create (Veranstaltung inkl. Teilnehmer und optional Material anlegen), sybos_event_add_participants (weitere Teilnehmer zu einer bestehenden Veranstaltung hinzufügen) und sybos_event_add_material (Material zu einer bestehenden Veranstaltung hinzufügen).",
       "Zugangsdaten und TOTP-Codes niemals im Chat anfordern oder wiederholen. Der Benutzer gibt sie ausschließlich im geöffneten Browserfenster ein.",
       "Bei state=login_required oder state=mfa_required: sybos_login aufrufen, den Benutzer im Browser anmelden lassen und danach sybos_auth_status mit wait_seconds prüfen.",
       "sybos_login blockiert höchstens 55 Sekunden. Bleibt der Status danach login_required oder mfa_required, bleibt das Browserfenster offen; der Benutzer kann die Anmeldung abschließen und der Status mit sybos_auth_status (wait_seconds) erneut geprüft werden.",
@@ -26,6 +27,7 @@ const server = new McpServer(
       "Ablauf für sybos_event_create: ZUERST sybos_event_options aufrufen und den Benutzer nach Fachbereich und Vorlage fragen. Danach Beginn, Ende, Bezeichnung, Ort, Inhalt und Teilnehmer erfragen, soweit sie nicht bereits im Prompt genannt wurden. Wenn keine Teilnehmer genannt sind, ausdrücklich nach Teilnehmern fragen (leere Liste nur, wenn der Benutzer ausdrücklich keine Teilnehmer möchte). Erst aufrufen, wenn alle Angaben vorliegen; nicht raten. sybos_event_create speichert sofort (Veranstaltung mit Status durchgeführt und Teilnehmern). In das Feld Bemerkung wird bei jeder über den MCP-Server angelegten Veranstaltung IMMER der Marker 'sybos-ai-plugin' geschrieben; eine optional vom Benutzer genannte Bemerkung wird davor gesetzt, der Marker niemals weggelassen.",
       "sybos_event_create akzeptiert optional material: [{ material: '<Material-ID oder exakte Bezeichnung>', menge: <positive Zahl> }]. Material wird nach der Veranstaltung (und nach den Teilnehmern) über 'Material hinzufügen' eingetragen. Frage nach Material nur, wenn der Benutzer es erwähnt oder Material ergänzt haben möchte; material ist optional. Mehrdeutige oder unbekannte Materialangaben führen nach dem Anlegen der Veranstaltung zu materialComplete=false und unresolvedMaterial (nichts am Material geändert): NICHT neu anlegen, sondern Kandidaten beim Benutzer nachfragen und sybos_event_add_material mit der eventId und eindeutigen Material-IDs verwenden.",
       "sybos_event_add_material(event_id, material) fügt einer bestehenden Veranstaltung Material hinzu. Bereits vorhandene Materialien werden nicht doppelt eingetragen. Bei material_need_clarification wurde kein Material hinzugefügt; Kandidaten (mit ID, Bezeichnung, Inventarnr., Dienststelle) beim Benutzer nachfragen. Für das Duplizieren können die materialId-Werte aus sybos_event_get (Bereich material) samt Menge übernommen werden, sofern die Mengen bekannt sind.",
+      "sybos_material_list liest die Materialstammdaten (WartikelList) aller WATcode-Kategorien (fuhrp=Fahrzeuge, boote=Wasserfahrzeuge, cont=Container, gerae=Gerät, atems=Atemschutz, tauch=Tauchausrüstung, bekle=Bekleidung, komun=Kommunikation, gt=Gebäudetechnik, sachm=Sonstige Sachmittel) und liefert materialId, Bezeichnung, Inventarnummern, Kennzeichen, Klasse 1–3, Standort, Hersteller, Seriennummer, Dienststelle, Bemerkung, Vorlage usw. Optional watcode(s), status (aktiv Standard / inaktiv / alle), suche und max_results. Mit 'welche Materialien gibt es...' zuerst sybos_material_list nutzen; die materialId kann direkt als material in sybos_event_create/sybos_event_add_material verwendet werden. Hinweis: Das Material-Auswahlfenster bei Veranstaltungen zeigt ggf. nur Artikel mit Verwendungsnachweis=ja; erscheint eine ID dort nicht, mit Bezeichnung/Alternativen arbeiten.",
       "Wenn sybos_event_create ok=true und participantsComplete=false liefert, wurde die Veranstaltung bereits angelegt: NICHT erneut anlegen, sondern den Benutzer informieren und bei Bedarf sybos_event_add_participants mit der zurückgegebenen eventId verwenden.",
       "Bei participants_need_clarification oder template_not_found wurde nichts gespeichert: Kandidaten bzw. Optionen beim Benutzer nachfragen und den Aufruf mit eindeutigen IDs wiederholen.",
       "Veranstaltungsinfos lesen (nur lesend): sybos_event_list findet Veranstaltungen nach Jahr (Standard aktuelles Jahr), optional Fachbereich, Vorlage, Status, Bearbeitungsstatus, Zeitraum und Suchbegriff und liefert eventIds sowie Kerndaten. sybos_event_get liest eine Veranstaltung anhand der eventId im Detail (Stammdaten, Teilnehmer, Material, Dokumente, Räume). Für 'ähnliche Veranstaltungen' zuerst sybos_event_list mit passenden Filtern nutzen, dann Kandidaten mit sybos_event_get prüfen. Die Ausgabe von sybos_event_get enthält u. a. fachbereichId, vorlageId, Beginn/Ende, Ort, Inhalt, Bemerkung und Teilnehmer-syBOS-IDs, sodass sie als Grundlage für eine spätere Neuanlage über sybos_event_create dienen kann. Keine Schreibvorgänge beim Lesen.",
@@ -292,6 +294,58 @@ server.registerTool(
     try {
       const result = await browser.runExclusive(() =>
         readEvent(browser, { eventId: String(event_id), sections }),
+      );
+      return jsonResult(result);
+    } catch (error) {
+      return errorResult(error);
+    }
+  },
+);
+
+server.registerTool(
+  "sybos_material_list",
+  {
+    title: "syBOS-Materialliste lesen",
+    description: [
+      "Liest die Materialstammdaten aus der syBOS-Materialliste (WartikelList) – nur lesend – und liefert alle Materialien mit materialId, watcode, kategorie, Bezeichnung, Inventarnummern, Kennzeichen, Rufname, Standort/Raum, Hersteller/Type/Baujahr, Seriennummer, Klasse 1–3 (inkl. Kurzbezeichnungen), Dienststelle, Bemerkung, Zubehör, Anschaffungs-/Verfügbarkeitsdaten und Vorlage.",
+      "Ohne watcode werden alle verfügbaren Kategorien gelesen. Verfügbare WATcodes dieses Portals: fuhrp (Fahrzeuge), boote (Wasserfahrzeuge), cont (Container), gerae (Gerät), atems (Atemschutz), tauch (Tauchausrüstung), bekle (Bekleidung), komun (Kommunikation), gt (Gebäudetechnik), sachm (Sonstige Sachmittel). Ein einzelner WATcode oder eine Liste von WATcodes kann angegeben werden; unbekannte Codes liefern die verfügbaren WATcodes zurück.",
+      "status: 'aktiv' (Standard wie im Portal), 'inaktiv' oder 'alle' (aktiv + inaktiv). suche ist eine clientseitige Textsuche über alle Felder (z. B. Bezeichnung, Kennzeichen, Inventarnummer, Klasse, Standort). max_results begrenzt die Ausgabe (Standard 500).",
+      "Die materialId kann direkt als material-Feld an sybos_event_create oder sybos_event_add_material übergeben werden. Hinweis: Das Material-Auswahlfenster bei Veranstaltungen bietet ggf. nur Materialien mit Verwendungsnachweis = 'ja' an; WartikelList kann darüber hinaus weitere Artikel enthalten.",
+      "Ändert keine Daten. Filter werden nur zur Anzeige gesetzt; alle Seiten werden über die 'weiter'-Navigation gelesen.",
+    ].join(" "),
+    inputSchema: {
+      watcode: z
+        .union([z.string().min(1), z.array(z.string().min(1)).min(1)])
+        .optional()
+        .describe(
+          "Optional: WATcode oder Liste von WATcodes, z. B. 'fuhrp' (Fahrzeuge), 'atems' (Atemschutz), 'gerae' (Gerät). Ohne Angabe alle Kategorien.",
+        ),
+      status: z
+        .enum(["aktiv", "inaktiv", "alle"])
+        .optional()
+        .describe("Optional: 'aktiv' (Standard), 'inaktiv' oder 'alle' (aktiv und inaktiv)."),
+      suche: z
+        .string()
+        .optional()
+        .describe("Optional: Textsuche über alle Materialfelder (clientseitig nach dem Laden)."),
+      max_results: z
+        .number()
+        .int()
+        .min(1)
+        .max(2000)
+        .optional()
+        .describe("Maximale Anzahl zurückgegebener Materialien (Standard 500). total zeigt alle Treffer, truncated eine Kürzung."),
+    },
+  },
+  async (args) => {
+    try {
+      const result = await browser.runExclusive(() =>
+        readMaterialList(browser, {
+          watcode: args.watcode,
+          status: args.status,
+          suche: args.suche,
+          maxResults: args.max_results,
+        }),
       );
       return jsonResult(result);
     } catch (error) {

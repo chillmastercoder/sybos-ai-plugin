@@ -32,6 +32,7 @@ Voraussetzungen: Node.js ≥ 22, Google Chrome und für das Anmeldefenster ein G
 | `sybos_person_get` | lesen | Liest die Detaildaten einer einzelnen Person inklusive der Registerkarten (Stammdaten, persönliche Daten, Gruppen, Personalstand, Leistungen usw.). |
 | `sybos_event_list` | lesen | Sucht Veranstaltungen nach Jahr, optional Fachbereich, Vorlage, Status, Bearbeitungsstatus, Zeitraum und Suchbegriff; liefert eventId und Kerndaten. |
 | `sybos_event_get` | lesen | Liest eine Veranstaltung im Detail (Stammdaten, Teilnehmer, Material, Dokumente, Räume). |
+| `sybos_material_list` | lesen | Liest die Materialstammdaten (WartikelList) über alle oder ausgewählte WATcode-Kategorien (Fahrzeuge, Gerät, Atemschutz usw.). |
 | `sybos_event_options` | lesen | Liefert Fachbereiche und Veranstaltungs-Vorlagen (IDs und Namen) für die Auswahl durch den Benutzer. |
 | `sybos_event_create` | **schreiben** | Legt eine Veranstaltung an, setzt Status „durchgeführt“ und fügt Teilnehmer sowie optional Material hinzu. |
 | `sybos_event_add_participants` | **schreiben** | Fügt einer bestehenden Veranstaltung weitere Teilnehmer hinzu (z. B. zum Nachholen oder Ergänzen). |
@@ -152,6 +153,7 @@ Es gibt keine automatische TOTP-Erzeugung und keinen Zugriff auf die Passwörter
 - „Gib mir die Stammdaten der Person mit syBOS-ID 98765.“ – `98765` ist eine Beispiel-ID; die echte ID steht im Feld `syBosId` aus `sybos_person_list`.
 - „Suche Veranstaltungen aus 2025 mit der Vorlage Vollversammlung.“
 - „Lies die Details der Veranstaltung 1234567 inklusive Teilnehmer und Material.“
+- „Liste alle Materialien auf.“ oder „Welche Materialien gibt es in der Kategorie Atemschutz?“
 - „Lege eine Veranstaltung an: …“ – der Assistent fragt zuerst nach Fachbereich und Vorlage, danach nach Beginn, Ende, Bezeichnung, Ort, Inhalt und Teilnehmern. Erst wenn alles vorliegt, wird gespeichert.
 
 ## PersonalList
@@ -299,6 +301,70 @@ Liest eine Veranstaltung anhand der `event_id` (nur GET, keine Änderungen). Ver
 - Die Bilder-Galerie der Registerkarte „Bilder“ wird derzeit nicht ausgelesen.
 - Die Ausgabe ist als Grundlage zum Duplizieren gedacht: `fachbereichId`, `vorlageId`, `beginn`, `ende`, `bezeichnung`, `ort`, `inhalt`, `bemerkung`, die `syBosId` der Teilnehmer sowie `materialId` und `anzahl` der Materialien können – mit neuen Terminen – an `sybos_event_create` übergeben werden. Beachte, dass `sybos_event_create` die Bemerkung um den Marker `sybos-ai-plugin` ergänzt und Materialmengen als positive Zahlen erwartet (z. B. `"0,50"` → `0.5`).
 
+## Materialliste
+
+`sybos_material_list` liest die syBOS-Materialstammdaten über die Seite `WartikelList` (nur lesend). Standardmäßig werden alle verfügbaren WATcode-Kategorien und alle Seiten gelesen.
+
+| Option | Bedeutung |
+|---|---|
+| `watcode` | Optional: ein WATcode oder eine Liste von WATcodes. Ohne Angabe alle Kategorien. |
+| `status` | Optional: `aktiv` (Standard wie im Portal), `inaktiv` oder `alle` (aktiv und inaktiv). |
+| `suche` | Optional: Textsuche (clientseitig) über alle Felder, z. B. Bezeichnung, Kennzeichen, Inventarnummer, Klasse, Standort. |
+| `max_results` | Optional: maximale Trefferzahl (Standard 500, max. 2000). `total` zeigt alle Treffer, `truncated` eine Kürzung. |
+
+Verfügbare WATcodes in `WartikelList` (Stand dieses Portals):
+
+| WATcode | Kategorie |
+|---|---|
+| `fuhrp` | Fahrzeuge |
+| `boote` | Wasserfahrzeuge |
+| `cont` | Container |
+| `gerae` | Gerät |
+| `atems` | Atemschutz |
+| `tauch` | Tauchausrüstung |
+| `bekle` | Bekleidung |
+| `komun` | Kommunikation |
+| `gt` | Gebäudetechnik |
+| `sachm` | Sonstige Sachmittel |
+
+Unbekannte WATcodes liefern `validation_failed` mit der aktuell verfügbaren Liste.
+
+Jede Materialzeile enthält:
+
+- `materialId` – numerische ID (syBOS-ID des Materials, z. B. `3031`), verwendbar als `material` in `sybos_event_create` und `sybos_event_add_material`
+- `watcode`, `kategorie`
+- `bezeichnung`, `behoerdlichesKennzeichen`, `rufname`, `standort`, `raum`
+- `inventarNr`, `zusatzInventarNr`, `seriennummer`
+- `hersteller`, `herstellerTyp`, `baujahr`
+- `klasse1`, `klasse1Kurz`, `klasse2`, `klasse2Kurz`, `klasse3`, `klasse3Kurz`
+- `dienststelle`, `bemerkung`, `zubehoer`
+- `anschaffungsdatum`, `verfuegbarVon`, `verfuegbarBis`, `vorlage`
+
+Nicht gesetzte Felder werden je Zeile weggelassen. Das Ergebnis enthält zusätzlich eine Kategorieübersicht:
+
+```json
+{
+  "ok": true,
+  "filters": { "watcodes": ["fuhrp", "atems"], "status": "aktiv", "suche": null },
+  "categories": [
+    { "watcode": "fuhrp", "kategorie": "Fahrzeuge", "total": 3, "read": 3, "pagesRead": 1, "complete": true },
+    { "watcode": "atems", "kategorie": "Atemschutz", "total": 27, "read": 27, "pagesRead": 1, "complete": true }
+  ],
+  "total": 30,
+  "returned": 30,
+  "truncated": false,
+  "materials": [
+    { "materialId": "3031", "watcode": "fuhrp", "kategorie": "Fahrzeuge", "bezeichnung": "Anhänger", "inventarNr": "…" }
+  ]
+}
+```
+
+Hinweise:
+
+- Die Filter werden pro Kategorie explizit gesetzt, weil syBOS Listenfilter in der PHP-Session behält. Alle Seiten werden über die „weiter“-Navigation gelesen; `complete: false` zeigt ein erreichtes Seitenlimit an.
+- `sybos_material_list` liest die Materialstammdaten. Das Auswahlfenster „Material hinzufügen“ bei Veranstaltungen zeigt laut syBOS nur Materialien mit **Verwendungsnachweis = „ja“** und ggf. weitere Einschränkungen. Es kann daher vorkommen, dass eine hier gelistete `materialId` im Veranstaltungs-Auswahlfenster nicht erscheint; dann meldet `sybos_event_add_material` dies als nicht auffindbar bzw. liefert Kandidaten.
+- Für Veranstaltungen wird die `materialId` direkt als `material` verwendet, z. B. `{ "material": "3031", "menge": 2 }`.
+
 ## Veranstaltungen anlegen
 
 Ablauf für `sybos_event_create`:
@@ -362,7 +428,7 @@ Material kann auf zwei Wegen über den MCP-Server eingetragen werden:
 
 Eingaben:
 
-- `material`: numerische **Material-ID** (z. B. `materialId` aus `sybos_event_get` oder aus Kandidaten) **oder exakte Bezeichnung**.
+- `material`: numerische **Material-ID** (z. B. `materialId` aus `sybos_material_list`, `sybos_event_get` oder aus Kandidaten) **oder exakte Bezeichnung**.
 - `menge`: positive Zahl (auch Dezimalwerte, z. B. `0.5`; wird als `0,5` eingetragen).
 - Mehrere Materialien aus verschiedenen Kategorien (Fahrzeug, Gerät, Atemschutz, Bekleidung usw.) sind in einem Aufruf möglich; das Werkzeug übernimmt Kategorieauswahl, Seiten, Mengenfelder und Speichern.
 
@@ -454,6 +520,7 @@ Hinweis: Bei Veranstaltungen in der Vergangenheit zeigt syBOS nach dem Speichern
 | `participants_need_clarification` | Ein Teilnehmername ist unbekannt oder mehrdeutig. Es wurde nichts gespeichert; Kandidaten anzeigen lassen und den Namen präzisieren oder die syBOS-ID verwenden. |
 | `participantsComplete: false` nach `sybos_event_create` | Die Veranstaltung wurde bereits angelegt. Nicht erneut anlegen; fehlende Teilnehmer mit `sybos_event_add_participants` und der `eventId` ergänzen. |
 | `material_need_clarification` | Eine Materialbezeichnung ist unbekannt oder mehrdeutig. Es wurde kein Material hinzugefügt; Kandidaten mit ID/Inventarnr. anzeigen lassen und den Aufruf mit Material-IDs wiederholen. |
+| Unbekannter WATcode bei `sybos_material_list` | `validation_failed` mit `verfuegbareWatcodes` prüfen; WATcodes ggf. über die Kategorien-Tabs in `WartikelList` ermitteln (ohne `watcode` liest das Werkzeug alle). |
 | `materialComplete: false` nach `sybos_event_create` | Die Veranstaltung wurde bereits angelegt. Nicht erneut anlegen; `unresolvedMaterial` prüfen und fehlendes Material mit `sybos_event_add_material` und der `eventId` ergänzen. |
 | Material wird nicht gefunden, obwohl es in syBOS existiert | Nur Materialien mit Verwendungsnachweis = „ja“ und passender Dienststelle werden im Auswahlfenster angeboten. Exakte Bezeichnung oder `materialId` aus `sybos_event_get` verwenden; Kandidatenliste prüfen. |
 | Tabellen unvollständig / `complete: false` / `warnings` | Seitenlimit (20 Seiten pro Tabelle) oder eine nicht ladbare Registerkarte wurde erreicht. Hinweise in `warnings` prüfen; ggf. `sections` einschränken oder erneut versuchen. |
@@ -499,6 +566,7 @@ src/
   sybos/eventCreate.ts   Vorlagen, Veranstaltung anlegen, Teilnehmer hinzufügen
   sybos/eventRead.ts     Veranstaltungen suchen und Details/Teilnehmer/Material lesen
   sybos/eventMaterial.ts Materialkatalog, Material hinzufügen, Mengen und Verifikation
+  sybos/materialList.ts  Materialstammdaten (WartikelList) nach WATcode lesen
   cli/login.ts           optionale Anmeldung im Terminal
 opencode.json            lokale MCP-Einbindung
 LICENSE                  MIT-Lizenz

@@ -7,7 +7,7 @@
         "command": ["node", "dist/index.js"],
         "cwd": ".",
         "timeout": {
-          "execution": 4200000
+          "execution": 4800000
         }
       }
     }

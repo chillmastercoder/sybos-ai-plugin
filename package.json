@@ -1,6 +1,6 @@
 {
   "name": "sybos-mcp",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "private": true,
   "description": "Lokaler MCP-Server für syBOS (OÖ Feuerwehren): Personal- und Veranstaltungsdaten lesen, Veranstaltungen anlegen.",
   "license": "MIT",
