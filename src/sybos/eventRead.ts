@@ -986,7 +986,7 @@ interface RawTabGridPage {
 
 function extractEventTabGrid(frame: Frame, sectionKey: EventGridSectionKey): Promise<RawTabGridPage> {
   return frame.evaluate(
-    ({ rawKeyMap, labelMap, ignoredKeys, includeSyBosId }) => {
+    ({ rawKeyMap, labelMap, ignoredKeys, idField }) => {
       const clean = (value: string | null | undefined): string =>
         (value ?? "").replace(/\u00a0/g, " ").replace(/\s+/g, " ").trim();
       const slug = (label: string): string => {
@@ -1079,11 +1079,11 @@ function extractEventTabGrid(frame: Frame, sectionKey: EventGridSectionKey): Pro
           }
         }
         const row: Record<string, string> = {};
-        if (includeSyBosId) {
+        if (idField !== "") {
           for (const input of Array.from(rowEl.querySelectorAll('input[name^="deleted["]'))) {
             const id = parsePersonId(input.getAttribute("name") ?? "");
             if (id) {
-              row.syBosId = id;
+              row[idField] = id;
               break;
             }
           }
@@ -1123,7 +1123,7 @@ function extractEventTabGrid(frame: Frame, sectionKey: EventGridSectionKey): Pro
       rawKeyMap: EVENT_TAB_RAW_MAPS[sectionKey],
       labelMap: EVENT_TAB_LABEL_MAPS[sectionKey],
       ignoredKeys: EVENT_TAB_IGNORED_KEYS,
-      includeSyBosId: sectionKey === "teilnehmer",
+      idField: sectionKey === "teilnehmer" ? "syBosId" : sectionKey === "material" ? "materialId" : "",
     },
   );
 }
@@ -1316,6 +1316,9 @@ async function readEventTabSection(
   }
   if (sectionKey === "teilnehmer" && columns) {
     columns = [{ key: "syBosId", label: "syBOS-ID", visible: false }, ...columns];
+  }
+  if (sectionKey === "material" && columns) {
+    columns = [{ key: "materialId", label: "Material-ID", visible: false }, ...columns];
   }
 
   return {

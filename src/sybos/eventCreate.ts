@@ -2,6 +2,12 @@ import type { Frame, Page } from "playwright-core";
 import type { SybosBrowser } from "../browser.js";
 import { BASE_URL } from "../config.js";
 import { readPersonalList } from "./personList.js";
+import {
+  addMaterialToEvent,
+  type MaterialInput,
+  type MaterialSummary,
+  type UnresolvedMaterial,
+} from "./eventMaterial.js";
 
 export const EVENT_TEMPLATE_URL = new URL(
   "index.php?comp=sybVeranstaltung&s=VorlageSelect&id=0&edit=1",
@@ -77,6 +83,7 @@ export interface EventCreateSuccess {
   eventId: string;
   eventUrl: string;
   participantsComplete: boolean;
+  materialComplete: boolean;
   event: {
     fachbereich: string;
     vorlage: string;
@@ -90,6 +97,8 @@ export interface EventCreateSuccess {
     status: string;
   };
   participants: ParticipantSummary;
+  material: MaterialSummary;
+  unresolvedMaterial?: UnresolvedMaterial[];
   warnings?: string[];
 }
 
@@ -116,6 +125,7 @@ export interface EventCreateInput {
   inhalt: string;
   bemerkung?: string;
   teilnehmer: Array<string | number>;
+  material?: MaterialInput[];
 }
 
 export interface EventAddParticipantsInput {
@@ -1423,12 +1433,48 @@ export async function createEvent(browser: SybosBrowser, input: EventCreateInput
 
     const participantsComplete = participants.failed.length === 0;
 
+    let material: MaterialSummary = {
+      requested: [],
+      added: [],
+      alreadyPresent: [],
+      failed: [],
+      totalMaterials: null,
+    };
+    let materialComplete = true;
+    let unresolvedMaterial: UnresolvedMaterial[] | undefined;
+
+    if (input.material && input.material.length > 0) {
+      try {
+        const materialOutcome = await addMaterialToEvent(browser, eventId, input.material);
+        material = materialOutcome.summary;
+        if (materialOutcome.warnings.length > 0) {
+          participantWarnings.push(...materialOutcome.warnings);
+        }
+        if (!materialOutcome.ok) {
+          materialComplete = false;
+          if (materialOutcome.unresolved.length > 0) {
+            unresolvedMaterial = materialOutcome.unresolved;
+          }
+          if (materialOutcome.message) {
+            participantWarnings.push(materialOutcome.message);
+          }
+        } else {
+          materialComplete = material.failed.length === 0;
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        materialComplete = false;
+        participantWarnings.push(`Materialien konnten nicht hinzugefügt werden: ${message}`);
+      }
+    }
+
     return {
       ok: true,
       eventCreated: true,
       eventId,
       eventUrl: canonicalUrl,
       participantsComplete,
+      materialComplete,
       event: {
         fachbereich: saved?.fachbereich || fachbereich.name,
         vorlage: saved?.vorlage || vorlage.name,
@@ -1442,6 +1488,8 @@ export async function createEvent(browser: SybosBrowser, input: EventCreateInput
         status: saved?.statusLabel ?? "durchgeführt",
       },
       participants,
+      material,
+      ...(unresolvedMaterial ? { unresolvedMaterial } : {}),
       warnings: participantWarnings.length > 0 ? participantWarnings : undefined,
     };
   } finally {
