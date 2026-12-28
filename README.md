@@ -40,7 +40,7 @@ Voraussetzungen: Node.js ≥ 22, Google Chrome und für das Anmeldefenster ein G
 | `sybos_event_create` | **schreiben** | Legt eine Veranstaltung an, setzt Status „durchgeführt“ und fügt Teilnehmer sowie optional Material hinzu. |
 | `sybos_event_add_participants` | **schreiben** | Fügt einer bestehenden Veranstaltung weitere Teilnehmer hinzu (z. B. zum Nachholen oder Ergänzen). |
 | `sybos_event_add_material` | **schreiben** | Fügt einer bestehenden Veranstaltung Material hinzu (ID oder exakte Bezeichnung + Menge). |
-| `sybos_taetigkeit_create` | **schreiben** | Legt eine Tätigkeit für eine oder mehrere Personen an (Tätigkeitsgruppe, Zeitraum, optional Fahrzeug inkl. Anzahl [km] und Bemerkung). |
+| `sybos_taetigkeit_create` | **schreiben** | Legt eine Tätigkeit für eine oder mehrere Personen an; ohne Personenangabe wird eine eigene Tätigkeit für den angemeldeten Benutzer angelegt (Tätigkeitsgruppe, Zeitraum, optional Fahrzeug inkl. Anzahl [km] und Bemerkung). |
 
 Die schreibenden Werkzeuge sind auf die Veranstaltungsanlage, das Hinzufügen von Teilnehmern und Material sowie die Tätigkeitsanlage begrenzt. Es gibt keine generische Klick-/JavaScript-Steuerung und keine Werkzeuge zum Ändern oder Löschen von Personen, Veranstaltungen oder Tätigkeiten.
 
@@ -160,7 +160,7 @@ Es gibt keine automatische TOTP-Erzeugung und keinen Zugriff auf die Passwörter
 - „Liste alle Materialien auf.“ oder „Welche Materialien gibt es in der Kategorie Atemschutz?“
 - „Liste die Tätigkeiten 2025 von Max Mustermann auf.“ oder „Lies die Tätigkeit 1234567 im Detail.“
 - „Lege eine Veranstaltung an: …“ – der Assistent fragt zuerst nach Fachbereich und Vorlage, danach nach Beginn, Ende, Bezeichnung, Ort, Inhalt und Teilnehmern. Erst wenn alles vorliegt, wird gespeichert.
-- „Lege eine Tätigkeit an: …“ – der Assistent fragt zuerst nach der Tätigkeitsgruppe, danach nach Person(en), Beginn und Ende. Fahrzeug und Bemerkung werden nur berücksichtigt, wenn sie genannt werden; bei einem Fahrzeug fragt der Assistent zusätzlich nach der Anzahl [km].
+- „Lege eine Tätigkeit an: …“ – der Assistent fragt zuerst nach der Tätigkeitsgruppe, danach nach Beginn und Ende. Ohne Personenangabe wird eine eigene Tätigkeit für den angemeldeten Benutzer angelegt. Fahrzeug und Bemerkung werden nur berücksichtigt, wenn sie genannt werden; bei einem Fahrzeug fragt der Assistent zusätzlich nach der Anzahl [km].
 
 ## PersonalList
 
@@ -411,8 +411,8 @@ Liest eine einzelne Tätigkeit anhand der `activity_id` (nur GET, keine Änderun
 Ablauf:
 
 1. **`sybos_taetigkeit_options`** aufrufen und den Benutzer nach der **Tätigkeitsgruppe** fragen. Die Gruppe ist Pflicht und darf nicht geraten werden.
-2. Person(en) als syBOS-ID oder Name erfragen, sofern nicht im Prompt genannt. Wenn keine Person genannt ist, ausdrücklich nachfragen.
-3. `beginn` und `ende` erfragen (lokal, z. B. `2026-12-29T19:00` oder `29.12.2026 19:00`). Die Dauer wird von syBOS berechnet.
+2. `beginn` und `ende` erfragen (lokal, z. B. `2026-12-29T19:00` oder `29.12.2026 19:00`). Die Dauer wird von syBOS berechnet.
+3. **Personen sind optional:** Wenn der Benutzer Personen nennt, `personen` als syBOS-ID oder Name übergeben. Wenn keine Person genannt ist, `personen` weglassen – dann wird eine **eigene Tätigkeit für den angemeldeten Benutzer** über „eigene Tätigkeit erfassen“ angelegt; die Person ist im Formular vorausgefüllt.
 4. **Fahrzeug ist optional:** nur angeben, wenn der Benutzer ein Fahrzeug nennt. Wird ein Fahrzeug angegeben, fragt der Assistent zusätzlich nach der **Anzahl [km]** (`fahrzeug_anzahl`), da syBOS dieses Pflichtfeld bei Fahrzeugauswahl verlangt.
 5. **Bemerkung ist optional:** nur angeben, wenn der Benutzer sie ausdrücklich nennt; sonst weglassen. Für Tätigkeiten wird kein Marker ergänzt.
 6. Erst wenn alle Pflichtangaben vorliegen, `sybos_taetigkeit_create` aufrufen. Das Werkzeug **speichert sofort**.
@@ -433,8 +433,9 @@ Beispiel:
 
 Verhalten und Hinweise:
 
+- `personen` ist optional: Fehlt das Feld oder ist die Liste leer, wird eine eigene Tätigkeit für den angemeldeten Benutzer angelegt (`personId` und `personName` in `created` entsprechen dem vorausgefüllten Benutzer).
 - Personen werden vor dem ersten Schreibvorgang gegen die PersonalList geprüft. Unbekannte oder mehrdeutige Namen führen zu `persons_need_clarification`; in diesem Fall wird **nichts gespeichert**.
-- Bei mehreren Personen wird für jede Person eine eigene Tätigkeit mit denselben Werten angelegt; das Ergebnis listet `created` und `failed`.
+- Bei mehreren Personen wird für jede Person eine Tätigkeit mit denselben Werten angelegt; das Ergebnis listet `created` und `failed`.
 - Tätigkeitsgruppe und Fahrzeug dürfen als ID oder Name angegeben werden; unbekannte Gruppen liefern `activity_group_not_found` mit der verfügbaren Liste, unbekannte Fahrzeuge `validation_failed` mit `verfuegbareFahrzeuge`.
 - `fahrzeug_anzahl` wird nur zusammen mit `fahrzeug` akzeptiert und ist eine nicht-negative Zahl (z. B. `25` oder `"25,5"`).
 - Nach dem Speichern wird die neue Tätigkeit über die Tätigkeitsliste gesucht und die `activityId` ermittelt. Gelingt die Zuordnung nicht, enthält das Ergebnis eine Warnung; die Tätigkeit wurde in diesem Fall trotzdem gespeichert.

@@ -93,7 +93,7 @@ export interface ActivityListSuccess {
 }
 
 export interface ActivityCreateInput {
-  personen: Array<string | number>;
+  personen?: Array<string | number>;
   taetigkeitsgruppe: string | number;
   beginn: string;
   ende: string;
@@ -990,6 +990,27 @@ async function selectPersonInPopup(popup: Page, personId: string): Promise<boole
   return false;
 }
 
+async function openOwnActivityPopup(page: Page): Promise<Page | null> {
+  const context = page.context();
+  const popupPromise = context.waitForEvent("page", { timeout: 12_000 }).catch(() => null);
+  try {
+    await page.locator('a[title="eigene Tätigkeit erfassen"]').first().click({ timeout: 5_000 });
+  } catch {
+    return null;
+  }
+  const popup = await popupPromise;
+  if (!popup) {
+    return null;
+  }
+  await popup.waitForLoadState("domcontentloaded", { timeout: 12_000 }).catch(() => undefined);
+  const ready = await waitForActivityFormInPopup(popup);
+  if (!ready) {
+    await popup.close().catch(() => undefined);
+    return null;
+  }
+  return popup;
+}
+
 async function waitForActivityFormInPopup(popup: Page): Promise<boolean> {
   const deadline = Date.now() + 12_000;
   while (Date.now() < deadline) {
@@ -1160,7 +1181,7 @@ async function verifyCreatedActivity(
 
 async function createActivityForPerson(
   browser: SybosBrowser,
-  person: ResolvedParticipant,
+  targetPerson: ResolvedParticipant | null,
   group: ActivityGroupOption,
   vehicle: ActivityVehicleOption | null,
   vehicleKm: string | null,
@@ -1169,8 +1190,13 @@ async function createActivityForPerson(
   remark: string,
   warnings: string[],
 ): Promise<{ created?: CreatedActivity; failure?: { personId: string; personName: string; reason: string } }> {
+  let activePerson = targetPerson;
   const fail = (reason: string): { failure: { personId: string; personName: string; reason: string } } => ({
-    failure: { personId: person.syBosId, personName: person.name, reason },
+    failure: {
+      personId: activePerson?.syBosId ?? "",
+      personName: activePerson?.name ?? "Eigene Tätigkeit",
+      reason,
+    },
   });
 
   const page = await browser.ensureAppPage();
@@ -1182,9 +1208,13 @@ async function createActivityForPerson(
     return fail("Die Tätigkeitsliste konnte nicht geöffnet werden.");
   }
 
-  const popup = await openActivityPersonPopup(page);
+  const popup = targetPerson ? await openActivityPersonPopup(page) : await openOwnActivityPopup(page);
   if (!popup) {
-    return fail("Das Auswahlfenster für Personen konnte nicht geöffnet werden.");
+    return fail(
+      targetPerson
+        ? "Das Auswahlfenster für Personen konnte nicht geöffnet werden."
+        : "Das Formular für eine eigene Tätigkeit konnte nicht geöffnet werden.",
+    );
   }
 
   const popupDialogs: string[] = [];
@@ -1195,19 +1225,35 @@ async function createActivityForPerson(
   popup.on("dialog", onPopupDialog);
 
   try {
-    const selected = await selectPersonInPopup(popup, person.syBosId);
-    if (!selected) {
-      return fail(`Person ${person.name} (ID ${person.syBosId}) wurde im Auswahlfenster nicht gefunden.`);
+    if (targetPerson) {
+      const selected = await selectPersonInPopup(popup, targetPerson.syBosId);
+      if (!selected) {
+        return fail(`Person ${targetPerson.name} (ID ${targetPerson.syBosId}) wurde im Auswahlfenster nicht gefunden.`);
+      }
+
+      await popup.locator("#action_next").click();
+      const formReady = await waitForActivityFormInPopup(popup);
+      if (!formReady) {
+        return fail(
+          `Das Tätigkeitsformular konnte nicht geöffnet werden${popupDialogs.length > 0 ? `: ${popupDialogs.join(" | ")}` : "."}`,
+        );
+      }
+      await popup.waitForTimeout(500);
+    } else {
+      // "eigene Tätigkeit erfassen" öffnet das Formular mit dem angemeldeten Benutzer.
+      await popup.waitForTimeout(350);
+      const initial = await readActivityFormState(popup);
+      const ownId = initial.personIds[0] ?? "";
+      if (ownId === "") {
+        return fail("Die vorausgefüllte Person der eigenen Tätigkeit konnte nicht gelesen werden.");
+      }
+      activePerson = { syBosId: ownId, name: initial.freund.trim() || "Eigene Tätigkeit" };
     }
 
-    await popup.locator("#action_next").click();
-    const formReady = await waitForActivityFormInPopup(popup);
-    if (!formReady) {
-      return fail(
-        `Das Tätigkeitsformular konnte nicht geöffnet werden${popupDialogs.length > 0 ? `: ${popupDialogs.join(" | ")}` : "."}`,
-      );
+    const person = activePerson;
+    if (!person) {
+      return fail("Die Person der Tätigkeit konnte nicht ermittelt werden.");
     }
-    await popup.waitForTimeout(500);
 
     // Selecting a vehicle reloads the form (syfPageSubmitReload); do it before filling the rest.
     if (vehicle) {
@@ -1337,10 +1383,8 @@ export async function createActivity(
   browser: SybosBrowser,
   input: ActivityCreateInput,
 ): Promise<ActivityCreateResult> {
-  const personInputs = input.personen.filter((entry) => String(entry).trim() !== "");
-  if (personInputs.length === 0) {
-    return { ok: false, error: "validation_failed", message: "Mindestens eine Person muss angegeben werden." };
-  }
+  const personInputs = (input.personen ?? []).filter((entry) => String(entry).trim() !== "");
+  const ownActivity = personInputs.length === 0;
   if (String(input.taetigkeitsgruppe).trim() === "") {
     return { ok: false, error: "validation_failed", message: "taetigkeitsgruppe darf nicht leer sein." };
   }
@@ -1367,23 +1411,26 @@ export async function createActivity(
 
   const remark = (input.bemerkung ?? "").trim();
 
-  // Resolve all persons before any write.
-  let resolution: Awaited<ReturnType<typeof resolveParticipants>>;
-  try {
-    resolution = await resolveParticipants(browser, personInputs);
-  } catch (error) {
-    return loginFailure("login_required");
+  // Resolve all persons before any write. Without persons, create an own activity.
+  let persons: ResolvedParticipant[] = [];
+  if (!ownActivity) {
+    let resolution: Awaited<ReturnType<typeof resolveParticipants>>;
+    try {
+      resolution = await resolveParticipants(browser, personInputs);
+    } catch (error) {
+      return loginFailure("login_required");
+    }
+    if (resolution.unresolved.length > 0) {
+      return {
+        ok: false,
+        error: "persons_need_clarification",
+        message:
+          "Einige Personen konnten nicht eindeutig zugeordnet werden. Bitte beim Benutzer nachfragen und die Personen mit syBOS-IDs oder eindeutigen Namen erneut angeben. Es wurde noch keine Tätigkeit angelegt.",
+        unresolved: resolution.unresolved,
+      };
+    }
+    persons = resolution.resolved;
   }
-  if (resolution.unresolved.length > 0) {
-    return {
-      ok: false,
-      error: "persons_need_clarification",
-      message:
-        "Einige Personen konnten nicht eindeutig zugeordnet werden. Bitte beim Benutzer nachfragen und die Personen mit syBOS-IDs oder eindeutigen Namen erneut angeben. Es wurde noch keine Tätigkeit angelegt.",
-      unresolved: resolution.unresolved,
-    };
-  }
-  const persons = resolution.resolved;
 
   // Resolve Tätigkeitsgruppe (and optional vehicle) before the first write.
   const page = await browser.ensureAppPage();
@@ -1461,7 +1508,8 @@ export async function createActivity(
   const failed: Array<{ personId: string; personName: string; reason: string }> = [];
   const warnings: string[] = [];
 
-  for (const person of persons) {
+  const targets: Array<ResolvedParticipant | null> = ownActivity ? [null] : persons;
+  for (const person of targets) {
     try {
       const result = await createActivityForPerson(
         browser,
@@ -1482,7 +1530,11 @@ export async function createActivity(
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      failed.push({ personId: person.syBosId, personName: person.name, reason: message });
+      failed.push({
+        personId: person?.syBosId ?? "",
+        personName: person?.name ?? "Eigene Tätigkeit",
+        reason: message,
+      });
     }
   }
 
@@ -1500,7 +1552,7 @@ export async function createActivity(
   return {
     ok: true,
     allCreated: failed.length === 0,
-    requestedCount: persons.length,
+    requestedCount: targets.length,
     created,
     failed,
     warnings: warnings.length > 0 ? warnings : undefined,
