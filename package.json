@@ -1,0 +1,25 @@
+{
+  "name": "sybos-mcp",
+  "version": "0.5.0",
+  "private": true,
+  "description": "Lokaler MCP-Server zum lesenden Zugriff auf syBOS (OÖ Feuerwehren) über einen sichtbaren Browser.",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/index.js",
+    "login": "node dist/cli/login.js",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "playwright-core": "^1.66.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.1",
+    "typescript": "^5.9.3"
+  }
+}
