@@ -9,16 +9,17 @@ import { PERSON_SECTIONS, readPerson } from "./sybos/personGet.js";
 import { addParticipants, createEvent, eventUrl, readEventOptions } from "./sybos/eventCreate.js";
 import { addMaterialToEvent } from "./sybos/eventMaterial.js";
 import { readMaterialList } from "./sybos/materialList.js";
+import { createActivity, readActivity, readActivityList, readActivityOptions } from "./sybos/activity.js";
 import { EVENT_GET_SECTIONS, readEvent, readEventList } from "./sybos/eventRead.js";
 import { startViewer, type ViewerHandle } from "./viewer.js";
 
 const browser = new SybosBrowser();
 
 const server = new McpServer(
-  { name: "sybos-mcp", version: "0.7.0" },
+  { name: "sybos-mcp", version: "0.8.0" },
   {
     instructions: [
-      "Lokaler Zugriff auf syBOS (OÖ Feuerwehren) über Chrome. Automatisierte Aufrufe laufen standardmäßig unsichtbar im Hintergrund (headless), damit kein Fenster den Fokus nimmt. Nur sybos_login öffnet bei Bedarf ein sichtbares Chrome-Fenster für Passwort und TOTP und schließt es nach erfolgreicher Anmeldung wieder. Lesende Werkzeuge: sybos_auth_status, sybos_login, sybos_person_list, sybos_person_get, sybos_event_options, sybos_event_list, sybos_event_get, sybos_material_list. Schreibende Werkzeuge: sybos_event_create (Veranstaltung inkl. Teilnehmer und optional Material anlegen), sybos_event_add_participants (weitere Teilnehmer zu einer bestehenden Veranstaltung hinzufügen) und sybos_event_add_material (Material zu einer bestehenden Veranstaltung hinzufügen).",
+      "Lokaler Zugriff auf syBOS (OÖ Feuerwehren) über Chrome. Automatisierte Aufrufe laufen standardmäßig unsichtbar im Hintergrund (headless), damit kein Fenster den Fokus nimmt. Nur sybos_login öffnet bei Bedarf ein sichtbares Chrome-Fenster für Passwort und TOTP und schließt es nach erfolgreicher Anmeldung wieder. Lesende Werkzeuge: sybos_auth_status, sybos_login, sybos_person_list, sybos_person_get, sybos_event_options, sybos_event_list, sybos_event_get, sybos_material_list, sybos_taetigkeit_options, sybos_taetigkeit_list, sybos_taetigkeit_get. Schreibende Werkzeuge: sybos_event_create (Veranstaltung inkl. Teilnehmer und optional Material anlegen), sybos_event_add_participants (weitere Teilnehmer zu einer bestehenden Veranstaltung hinzufügen), sybos_event_add_material (Material zu einer bestehenden Veranstaltung hinzufügen) und sybos_taetigkeit_create (Tätigkeit für eine oder mehrere Personen anlegen).",
       "Zugangsdaten und TOTP-Codes niemals im Chat anfordern oder wiederholen. Der Benutzer gibt sie ausschließlich im geöffneten Browserfenster ein.",
       "Bei state=login_required oder state=mfa_required: sybos_login aufrufen, den Benutzer im Browser anmelden lassen und danach sybos_auth_status mit wait_seconds prüfen.",
       "sybos_login blockiert höchstens 55 Sekunden. Bleibt der Status danach login_required oder mfa_required, bleibt das Browserfenster offen; der Benutzer kann die Anmeldung abschließen und der Status mit sybos_auth_status (wait_seconds) erneut geprüft werden.",
@@ -31,6 +32,8 @@ const server = new McpServer(
       "Wenn sybos_event_create ok=true und participantsComplete=false liefert, wurde die Veranstaltung bereits angelegt: NICHT erneut anlegen, sondern den Benutzer informieren und bei Bedarf sybos_event_add_participants mit der zurückgegebenen eventId verwenden.",
       "Bei participants_need_clarification oder template_not_found wurde nichts gespeichert: Kandidaten bzw. Optionen beim Benutzer nachfragen und den Aufruf mit eindeutigen IDs wiederholen.",
       "Veranstaltungsinfos lesen (nur lesend): sybos_event_list findet Veranstaltungen nach Jahr (Standard aktuelles Jahr), optional Fachbereich, Vorlage, Status, Bearbeitungsstatus, Zeitraum und Suchbegriff und liefert eventIds sowie Kerndaten. sybos_event_get liest eine Veranstaltung anhand der eventId im Detail (Stammdaten, Teilnehmer, Material, Dokumente, Räume). Für 'ähnliche Veranstaltungen' zuerst sybos_event_list mit passenden Filtern nutzen, dann Kandidaten mit sybos_event_get prüfen. Die Ausgabe von sybos_event_get enthält u. a. fachbereichId, vorlageId, Beginn/Ende, Ort, Inhalt, Bemerkung und Teilnehmer-syBOS-IDs, sodass sie als Grundlage für eine spätere Neuanlage über sybos_event_create dienen kann. Keine Schreibvorgänge beim Lesen.",
+      "Ablauf für sybos_taetigkeit_create: ZUERST sybos_taetigkeit_options aufrufen und den Benutzer nach der Tätigkeitsgruppe fragen; die Gruppe ist Pflicht und darf nicht geraten werden. Danach Person(en), Beginn und Ende erfragen, soweit sie nicht bereits im Prompt genannt sind. Wenn keine Person genannt ist, ausdrücklich nach der Person fragen; nie Personen raten. sybos_taetigkeit_create speichert sofort. Fahrzeug ist optional: nur angeben, wenn der Benutzer es nennt; sonst fahrzeug und fahrzeug_anzahl weglassen. Wenn ein Fahrzeug genannt wird, ist fahrzeug_anzahl (Anzahl [km]) Pflicht und muss beim Benutzer erfragt werden; nicht raten. Bemerkung ist optional: nur angeben, wenn der Benutzer sie ausdrücklich nennt; sonst weglassen und keinen Marker ergänzen. Für jede angegebene Person wird eine eigene Tätigkeit angelegt (bei mehreren Personen sequenziell). Personen können als syBOS-ID oder Name übergeben werden; unklare Namen führen zu persons_need_clarification, ohne dass etwas gespeichert wird.",
+      "Tätigkeiten lesen (nur lesend): sybos_taetigkeit_list liest die Tätigkeitsliste nach Jahr (Standard aktuelles Jahr, optional 'alle'), optional Tätigkeitsgruppe, Person, Umfang ('alle'/'eigene') und Suchbegriff; Zeilen enthalten activityId, personId, beginn, dauerStunden, taetigkeitsgruppe, bemerkung, name, fahrzeug und dienststelle. sybos_taetigkeit_get liest eine einzelne Tätigkeit anhand der activityId im Detail (Person, Dienststelle, Beginn/Ende, Dauer, Gruppe, Fahrzeug inkl. Anzahl [km], Bemerkung, Erstellungs-/Änderungsdaten). sybos_taetigkeit_options liefert die verfügbaren Tätigkeitsgruppen und Fahrzeuge (IDs und Namen).",
       "Live-Ansicht zum Zuschauen ohne Fokusklau: http://localhost:3847/ (nur lokal, zeigt die automatisierten Aktionen als Screenshot-Stream; nicht interaktiv).",
     ].join(" "),
   },
@@ -345,6 +348,176 @@ server.registerTool(
           status: args.status,
           suche: args.suche,
           maxResults: args.max_results,
+        }),
+      );
+      return jsonResult(result);
+    } catch (error) {
+      return errorResult(error);
+    }
+  },
+);
+
+server.registerTool(
+  "sybos_taetigkeit_options",
+  {
+    title: "syBOS-Tätigkeitsgruppen und Fahrzeuge lesen",
+    description:
+      "Liest die verfügbaren Tätigkeitsgruppen und Fahrzeuge (IDs und Namen) aus dem syBOS-Tätigkeitsformular. Nur lesend. Vor sybos_taetigkeit_create aufrufen und den Benutzer anhand dieser Liste nach der Tätigkeitsgruppe fragen; die ID anschließend an sybos_taetigkeit_create übergeben. Fahrzeug ist optional und muss nur angegeben werden, wenn der Benutzer es nennt.",
+    inputSchema: {},
+  },
+  async () => {
+    try {
+      const result = await browser.runExclusive(() => readActivityOptions(browser));
+      return jsonResult(result);
+    } catch (error) {
+      return errorResult(error);
+    }
+  },
+);
+
+server.registerTool(
+  "sybos_taetigkeit_list",
+  {
+    title: "syBOS-Tätigkeiten suchen/auflisten",
+    description: [
+      "Liest die syBOS-Tätigkeitsliste (nur lesend) und liefert passende Tätigkeiten mit activityId, personId, beginn (Datum/Uhrzeit), dauerStunden, taetigkeitsgruppe, taetigkeitsgruppeId, bemerkung, name, fahrzeug, fahrzeugAnzahl, fahrzeugEinheit und dienststelle.",
+      "Pro Aufruf wird genau ein Jahr gefiltert (Standard: aktuelles Jahr). 'alle' liest alle im Filter verfügbaren Jahre. Optional nach Tätigkeitsgruppe (ID oder exakter Name), Person (syBOS-ID oder Name) und Umfang ('alle'/'eigene') filtern; 'suche' ist eine clientseitige Textsuche über Beginn, Dauer, Tätigkeit, Bemerkung, Name, Fahrzeug und Dienststelle.",
+      "Ändert keine Daten. Filter werden nur zur Anzeige gesetzt; die Liste wird über die 'weiter'-Navigation seitenweise gelesen.",
+    ].join(" "),
+    inputSchema: {
+      year: z
+        .union([z.number().int().min(1900).max(2100), z.literal("alle")])
+        .optional()
+        .describe("Jahr des Tätigkeitsbeginns (z. B. 2025) oder 'alle'. Standard: aktuelles Jahr."),
+      taetigkeitsgruppe: z
+        .union([z.string().min(1), z.number().int().positive()])
+        .optional()
+        .describe("Optional: Tätigkeitsgruppen-ID oder exakter Name (z. B. 'Sonstiges: Schriftführer')."),
+      person: z
+        .union([z.string().min(1), z.number().int().positive()])
+        .optional()
+        .describe("Optional: Person als syBOS-ID oder Name (z. B. 'Vorname Nachname' oder 'Nachname Vorname')."),
+      scope: z
+        .enum(["alle", "eigene"])
+        .optional()
+        .describe("Optional: 'alle' (Standard) für alle Tätigkeiten oder 'eigene' für eigene Tätigkeiten."),
+      suche: z
+        .string()
+        .optional()
+        .describe("Optional: Suchbegriff, clientseitig über die gelesenen Listenspalten."),
+      max_results: z
+        .number()
+        .int()
+        .min(1)
+        .max(1000)
+        .optional()
+        .describe("Maximale Anzahl zurückgegebener Treffer (Standard 100). total zeigt alle Treffer, truncated eine Kürzung."),
+    },
+  },
+  async (args) => {
+    try {
+      const result = await browser.runExclusive(() =>
+        readActivityList(browser, {
+          year: args.year,
+          taetigkeitsgruppe: args.taetigkeitsgruppe,
+          person: args.person,
+          scope: args.scope,
+          suche: args.suche,
+          maxResults: args.max_results,
+        }),
+      );
+      return jsonResult(result);
+    } catch (error) {
+      return errorResult(error);
+    }
+  },
+);
+
+server.registerTool(
+  "sybos_taetigkeit_get",
+  {
+    title: "syBOS-Tätigkeitsdetails lesen",
+    description:
+      "Liest eine einzelne Tätigkeit (nur lesend) anhand ihrer activityId: Person (ID und Name), Dienststelle, Beginn/Ende, Dauer, Tätigkeitsgruppe (ID und Name), Fahrzeug inkl. Anzahl [km] (falls vorhanden), Bemerkung sowie Erstellungs- und Änderungsdaten. Es werden keine Daten geändert.",
+    inputSchema: {
+      activity_id: z
+        .union([z.string().regex(/^\d{1,12}$/), z.number().int().positive()])
+        .describe("syBOS-ID der Tätigkeit (activityId aus sybos_taetigkeit_list oder sybos_taetigkeit_create)."),
+    },
+  },
+  async ({ activity_id }) => {
+    try {
+      const result = await browser.runExclusive(() => readActivity(browser, String(activity_id)));
+      return jsonResult(result);
+    } catch (error) {
+      return errorResult(error);
+    }
+  },
+);
+
+server.registerTool(
+  "sybos_taetigkeit_create",
+  {
+    title: "syBOS-Tätigkeit anlegen",
+    description: [
+      "Legt in syBOS eine Tätigkeit an: wählt Person(en), Tätigkeitsgruppe, Beginn und Ende, berechnet die Dauer, setzt optional das Fahrzeug und optional die Bemerkung und speichert sofort.",
+      "WICHTIG – vor dem Aufruf beim Benutzer erfragen: 1) Tätigkeitsgruppe (zuerst sybos_taetigkeit_options aufrufen und den Benutzer wählen lassen; nie raten), 2) Person(en) als syBOS-ID oder Name (wenn nicht genannt, ausdrücklich fragen; nie raten), 3) Beginn und Ende. Erst aufrufen, wenn alle Pflichtangaben vorliegen.",
+      "Fahrzeug ist optional: nur angeben, wenn der Benutzer ein Fahrzeug nennt; sonst fahrzeug und fahrzeug_anzahl weglassen. Wird ein Fahrzeug angegeben, ist fahrzeug_anzahl (Anzahl [km]) Pflicht und muss vor dem Aufruf beim Benutzer erfragt werden; nicht raten. Bemerkung ist optional: nur angeben, wenn der Benutzer sie im Prompt ausdrücklich nennt; sonst weglassen (es wird kein Marker ergänzt).",
+      "Bei mehreren Personen wird für jede Person eine eigene Tätigkeit mit denselben Werten angelegt; das Ergebnis enthält created und failed. Personen werden vor dem Speichern gegen die Personalliste geprüft; unklare oder unbekannte Namen führen zu persons_need_clarification, ohne dass etwas gespeichert wird.",
+      "Tätigkeitsgruppe und Fahrzeug können als ID oder Name angegeben werden; IDs aus sybos_taetigkeit_options sind bevorzugt. Datum/Zeit im Format YYYY-MM-DDTHH:mm oder DD.MM.YYYY HH:mm, lokale Zeit ohne Zeitzone.",
+      "Dieses Werkzeug SCHREIBT sofort in syBOS. Nicht ohne vollständige Angaben und ausdrückliche Anweisung des Benutzers aufrufen.",
+    ].join(" "),
+    inputSchema: {
+      personen: z
+        .array(z.union([z.string().min(1), z.number().int().positive()]))
+        .min(1)
+        .describe(
+          "Person(en) als syBOS-IDs oder Namen. Pflichtangabe: Wenn im Prompt keine Person genannt ist, beim Benutzer nachfragen; nie raten.",
+        ),
+      taetigkeitsgruppe: z
+        .union([z.string().min(1), z.number().int().positive()])
+        .describe(
+          "Tätigkeitsgruppe: ID oder exakter Name aus sybos_taetigkeit_options. Pflicht: vor dem Aufruf beim Benutzer erfragen; nie raten.",
+        ),
+      beginn: z
+        .string()
+        .min(1)
+        .describe("Beginn als lokale Datum/Uhrzeit, z. B. '2026-12-29T19:00' oder '29.12.2026 19:00'."),
+      ende: z
+        .string()
+        .min(1)
+        .describe("Ende als lokale Datum/Uhrzeit, z. B. '2026-12-29T21:00'. Muss nach beginn liegen."),
+      fahrzeug: z
+        .union([z.string().min(1), z.number().int().positive()])
+        .optional()
+        .describe(
+          "Optional: Fahrzeug-ID oder -Bezeichnung aus sybos_taetigkeit_options. Nur angeben, wenn der Benutzer ein Fahrzeug nennt; sonst weglassen.",
+        ),
+      fahrzeug_anzahl: z
+        .union([z.number().min(0), z.string().min(1)])
+        .optional()
+        .describe(
+          "Optional, aber Pflicht sobald fahrzeug angegeben ist: Anzahl [km] als nicht-negative Zahl (z. B. 25 oder '25,5'). Vor dem Aufruf beim Benutzer erfragen; nie raten.",
+        ),
+      bemerkung: z
+        .string()
+        .optional()
+        .describe(
+          "Optional: Bemerkung der Tätigkeit. Nur angeben, wenn der Benutzer sie ausdrücklich nennt; sonst weglassen. Es wird kein Marker ergänzt.",
+        ),
+    },
+  },
+  async (args) => {
+    try {
+      const result = await browser.runExclusive(() =>
+        createActivity(browser, {
+          personen: args.personen,
+          taetigkeitsgruppe: args.taetigkeitsgruppe,
+          beginn: args.beginn,
+          ende: args.ende,
+          fahrzeug: args.fahrzeug,
+          fahrzeugAnzahl: args.fahrzeug_anzahl,
+          bemerkung: args.bemerkung,
         }),
       );
       return jsonResult(result);

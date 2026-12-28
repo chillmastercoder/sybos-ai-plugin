@@ -173,13 +173,13 @@ function authFailure(state: "login" | "mfa" | "login_required" | "mfa_required" 
 /* Date/time parsing                                                           */
 /* -------------------------------------------------------------------------- */
 
-interface ParsedDateTime {
+export interface ParsedDateTime {
   date: string;
   time: string;
   stamp: number;
 }
 
-function parseDateTime(value: string): ParsedDateTime | null {
+export function parseDateTime(value: string): ParsedDateTime | null {
   const input = value.trim();
   let year = 0;
   let month = 0;

@@ -1,6 +1,6 @@
 # sybos-mcp
 
-Lokaler MCP-Server für das syBOS-Portal der OÖ Feuerwehren (`https://sybos.ooelfv.at/`). Er liest Personal- und Veranstaltungsdaten und kann – nach ausdrücklicher Sammlung aller Angaben durch den KI-Assistenten – Veranstaltungen inklusive Teilnehmern anlegen.
+Lokaler MCP-Server für das syBOS-Portal der OÖ Feuerwehren (`https://sybos.ooelfv.at/`). Er liest Personal-, Veranstaltungs-, Material- und Tätigkeitsdaten und kann – nach ausdrücklicher Sammlung aller Angaben durch den KI-Assistenten – Veranstaltungen inklusive Teilnehmern sowie Tätigkeiten anlegen.
 
 > **Inoffizielles Projekt:** Kein Produkt von SOLARYS oder dem OÖ Landes-Feuerwehrverband. Die Nutzung erfolgt auf eigenes Risiko; Oberfläche und Berechtigungen von syBOS können sich ändern.
 
@@ -33,12 +33,16 @@ Voraussetzungen: Node.js ≥ 22, Google Chrome und für das Anmeldefenster ein G
 | `sybos_event_list` | lesen | Sucht Veranstaltungen nach Jahr, optional Fachbereich, Vorlage, Status, Bearbeitungsstatus, Zeitraum und Suchbegriff; liefert eventId und Kerndaten. |
 | `sybos_event_get` | lesen | Liest eine Veranstaltung im Detail (Stammdaten, Teilnehmer, Material, Dokumente, Räume). |
 | `sybos_material_list` | lesen | Liest die Materialstammdaten (WartikelList) über alle oder ausgewählte WATcode-Kategorien (Fahrzeuge, Gerät, Atemschutz usw.). |
+| `sybos_taetigkeit_options` | lesen | Liefert die verfügbaren Tätigkeitsgruppen und Fahrzeuge (IDs und Namen) für die Auswahl durch den Benutzer. |
+| `sybos_taetigkeit_list` | lesen | Sucht Tätigkeiten nach Jahr, optional Tätigkeitsgruppe, Person, Umfang und Suchbegriff; liefert activityId und Kerndaten. |
+| `sybos_taetigkeit_get` | lesen | Liest eine einzelne Tätigkeit im Detail (Person, Dienststelle, Zeitraum, Dauer, Gruppe, Fahrzeug inkl. Anzahl [km], Bemerkung). |
 | `sybos_event_options` | lesen | Liefert Fachbereiche und Veranstaltungs-Vorlagen (IDs und Namen) für die Auswahl durch den Benutzer. |
 | `sybos_event_create` | **schreiben** | Legt eine Veranstaltung an, setzt Status „durchgeführt“ und fügt Teilnehmer sowie optional Material hinzu. |
 | `sybos_event_add_participants` | **schreiben** | Fügt einer bestehenden Veranstaltung weitere Teilnehmer hinzu (z. B. zum Nachholen oder Ergänzen). |
 | `sybos_event_add_material` | **schreiben** | Fügt einer bestehenden Veranstaltung Material hinzu (ID oder exakte Bezeichnung + Menge). |
+| `sybos_taetigkeit_create` | **schreiben** | Legt eine Tätigkeit für eine oder mehrere Personen an (Tätigkeitsgruppe, Zeitraum, optional Fahrzeug inkl. Anzahl [km] und Bemerkung). |
 
-Die schreibenden Werkzeuge sind auf die Veranstaltungsanlage sowie das Hinzufügen von Teilnehmern und Material begrenzt. Es gibt keine generische Klick-/JavaScript-Steuerung und keine Werkzeuge zum Ändern oder Löschen von Personen oder Veranstaltungen.
+Die schreibenden Werkzeuge sind auf die Veranstaltungsanlage, das Hinzufügen von Teilnehmern und Material sowie die Tätigkeitsanlage begrenzt. Es gibt keine generische Klick-/JavaScript-Steuerung und keine Werkzeuge zum Ändern oder Löschen von Personen, Veranstaltungen oder Tätigkeiten.
 
 ## Voraussetzungen
 
@@ -115,7 +119,7 @@ Die MFA von syBOS ist ein **OATH-TOTP** (6 Ziffern, 30 Sekunden). Der Server erz
 
 ### Hintergrundmodus und Fokus
 
-- Standardmäßig (`SYBOS_BROWSER_MODE` nicht gesetzt) laufen alle automatisierten Lesezugriffe, die Veranstaltungsanlage und das Hinzufügen von Teilnehmern in **headless Chrome** ohne sichtbares Fenster. Dadurch bleiben Maus, Tastatur und Fensterfokus beim Arbeiten am PC ungestört.
+- Standardmäßig (`SYBOS_BROWSER_MODE` nicht gesetzt) laufen alle automatisierten Lesezugriffe, die Veranstaltungs- und Tätigkeitsanlage sowie das Hinzufügen von Teilnehmern in **headless Chrome** ohne sichtbares Fenster. Dadurch bleiben Maus, Tastatur und Fensterfokus beim Arbeiten am PC ungestört.
 - Das sichtbare Chrome-Fenster erscheint nur für die interaktive Anmeldung (Passwort + TOTP) und wird nach erfolgreicher Anmeldung sofort geschlossen.
 - Das Browserprofil ist dasselbe; die Sitzungs-Cookies bleiben beim Wechsel zwischen sichtbarem Anmeldefenster und Hintergrund-Chrome erhalten.
 - Mit `SYBOS_BROWSER_MODE=visible` lässt sich das alte Verhalten aktivieren (ein dauerhaft sichtbares Chrome-Fenster für alle Aufrufe, z. B. zur Fehlersuche).
@@ -154,7 +158,9 @@ Es gibt keine automatische TOTP-Erzeugung und keinen Zugriff auf die Passwörter
 - „Suche Veranstaltungen aus 2025 mit der Vorlage Vollversammlung.“
 - „Lies die Details der Veranstaltung 1234567 inklusive Teilnehmer und Material.“
 - „Liste alle Materialien auf.“ oder „Welche Materialien gibt es in der Kategorie Atemschutz?“
+- „Liste die Tätigkeiten 2025 von Max Mustermann auf.“ oder „Lies die Tätigkeit 1234567 im Detail.“
 - „Lege eine Veranstaltung an: …“ – der Assistent fragt zuerst nach Fachbereich und Vorlage, danach nach Beginn, Ende, Bezeichnung, Ort, Inhalt und Teilnehmern. Erst wenn alles vorliegt, wird gespeichert.
+- „Lege eine Tätigkeit an: …“ – der Assistent fragt zuerst nach der Tätigkeitsgruppe, danach nach Person(en), Beginn und Ende. Fahrzeug und Bemerkung werden nur berücksichtigt, wenn sie genannt werden; bei einem Fahrzeug fragt der Assistent zusätzlich nach der Anzahl [km].
 
 ## PersonalList
 
@@ -365,6 +371,74 @@ Hinweise:
 - `sybos_material_list` liest die Materialstammdaten. Das Auswahlfenster „Material hinzufügen“ bei Veranstaltungen zeigt laut syBOS nur Materialien mit **Verwendungsnachweis = „ja“** und ggf. weitere Einschränkungen. Es kann daher vorkommen, dass eine hier gelistete `materialId` im Veranstaltungs-Auswahlfenster nicht erscheint; dann meldet `sybos_event_add_material` dies als nicht auffindbar bzw. liefert Kandidaten.
 - Für Veranstaltungen wird die `materialId` direkt als `material` verwendet, z. B. `{ "material": "3031", "menge": 2 }`.
 
+## Tätigkeiten lesen und anlegen
+
+### `sybos_taetigkeit_options`
+
+Liest die verfügbaren Tätigkeitsgruppen und Fahrzeuge direkt aus dem Tätigkeitsformular (nur lesend):
+
+```json
+{
+  "ok": true,
+  "taetigkeitsgruppen": [{ "id": "76", "name": "Sonstiges: Schriftführer" }],
+  "fahrzeuge": [{ "id": "271", "label": "PUMPE (PUMPE), FF Kasten" }]
+}
+```
+
+Vor `sybos_taetigkeit_create` aufrufen und den Benutzer nach der **Tätigkeitsgruppe** fragen. Die IDs sind für die Übergabe bevorzugt; exakte Namen werden ebenfalls akzeptiert.
+
+### `sybos_taetigkeit_list`
+
+Liest die Tätigkeitsliste (nur lesend), standardmäßig für das aktuelle Jahr. Die Filter werden pro Aufruf explizit gesetzt, weil syBOS Listenfilter in der PHP-Session behält.
+
+| Option | Bedeutung |
+|---|---|
+| `year` | Jahr des Tätigkeitsbeginns (z. B. `2025`), Standard: aktuelles Jahr. `"alle"` liest alle verfügbaren Jahre. |
+| `taetigkeitsgruppe` | Optional: Tätigkeitsgruppen-ID oder exakter Name (z. B. `"Sonstiges: Schriftführer"`). |
+| `person` | Optional: Person als syBOS-ID oder Name. |
+| `scope` | Optional: `"alle"` (Standard) oder `"eigene"`. |
+| `suche` | Optional: Textsuche (clientseitig) über Beginn, Dauer, Tätigkeit, Bemerkung, Name, Fahrzeug und Dienststelle. |
+| `max_results` | Optional: maximale Trefferzahl (Standard 100, max. 1000). `total` zeigt alle Treffer, `truncated` eine Kürzung. |
+
+Jede Zeile enthält `activityId` und – soweit vorhanden – `personId`, `beginn` (Datum/Uhrzeit), `dauerStunden`, `taetigkeitsgruppe`, `taetigkeitsgruppeId`, `bemerkung`, `name`, `fahrzeug`, `fahrzeugAnzahl`, `fahrzeugEinheit` und `dienststelle`. Ausgeblendete Listenspalten (Fahrzeug, Fahrzeug-Anzahl, Fahrzeug-Einheit) werden mitgelesen. `suche` und `person` filtern clientseitig nach dem Laden der Liste.
+
+### `sybos_taetigkeit_get`
+
+Liest eine einzelne Tätigkeit anhand der `activity_id` (nur GET, keine Änderungen) und liefert `activityId`, `personId`, `name`, `dienststelleId`, `dienststelle`, `beginn`, `ende`, `dauerStunden`, `taetigkeitsgruppeId`, `taetigkeitsgruppe`, `fahrzeugId`, `fahrzeug`, `fahrzeugAnzahl`, `bemerkung`, `erstelltAm`, `erstelltVon`, `geaendertAm` und `geaendertVon`.
+
+### `sybos_taetigkeit_create`
+
+Ablauf:
+
+1. **`sybos_taetigkeit_options`** aufrufen und den Benutzer nach der **Tätigkeitsgruppe** fragen. Die Gruppe ist Pflicht und darf nicht geraten werden.
+2. Person(en) als syBOS-ID oder Name erfragen, sofern nicht im Prompt genannt. Wenn keine Person genannt ist, ausdrücklich nachfragen.
+3. `beginn` und `ende` erfragen (lokal, z. B. `2026-12-29T19:00` oder `29.12.2026 19:00`). Die Dauer wird von syBOS berechnet.
+4. **Fahrzeug ist optional:** nur angeben, wenn der Benutzer ein Fahrzeug nennt. Wird ein Fahrzeug angegeben, fragt der Assistent zusätzlich nach der **Anzahl [km]** (`fahrzeug_anzahl`), da syBOS dieses Pflichtfeld bei Fahrzeugauswahl verlangt.
+5. **Bemerkung ist optional:** nur angeben, wenn der Benutzer sie ausdrücklich nennt; sonst weglassen. Für Tätigkeiten wird kein Marker ergänzt.
+6. Erst wenn alle Pflichtangaben vorliegen, `sybos_taetigkeit_create` aufrufen. Das Werkzeug **speichert sofort**.
+
+Beispiel:
+
+```json
+{
+  "personen": ["65182"],
+  "taetigkeitsgruppe": "76",
+  "beginn": "2026-12-29T19:00",
+  "ende": "2026-12-29T21:00",
+  "fahrzeug": "271",
+  "fahrzeug_anzahl": 25,
+  "bemerkung": "Beispieltext"
+}
+```
+
+Verhalten und Hinweise:
+
+- Personen werden vor dem ersten Schreibvorgang gegen die PersonalList geprüft. Unbekannte oder mehrdeutige Namen führen zu `persons_need_clarification`; in diesem Fall wird **nichts gespeichert**.
+- Bei mehreren Personen wird für jede Person eine eigene Tätigkeit mit denselben Werten angelegt; das Ergebnis listet `created` und `failed`.
+- Tätigkeitsgruppe und Fahrzeug dürfen als ID oder Name angegeben werden; unbekannte Gruppen liefern `activity_group_not_found` mit der verfügbaren Liste, unbekannte Fahrzeuge `validation_failed` mit `verfuegbareFahrzeuge`.
+- `fahrzeug_anzahl` wird nur zusammen mit `fahrzeug` akzeptiert und ist eine nicht-negative Zahl (z. B. `25` oder `"25,5"`).
+- Nach dem Speichern wird die neue Tätigkeit über die Tätigkeitsliste gesucht und die `activityId` ermittelt. Gelingt die Zuordnung nicht, enthält das Ergebnis eine Warnung; die Tätigkeit wurde in diesem Fall trotzdem gespeichert.
+
 ## Veranstaltungen anlegen
 
 Ablauf für `sybos_event_create`:
@@ -497,14 +571,14 @@ Hinweis: Bei Veranstaltungen in der Vergangenheit zeigt syBOS nach dem Speichern
 
 - **Inoffizielles Projekt** ohne Verbindung zu SOLARYS oder dem OÖ Landes-Feuerwehrverband. Nutzung auf eigenes Risiko; Oberfläche und Berechtigungen von syBOS können sich ändern.
 - Nur der eigene, autorisierte syBOS-Zugang; keine Umgehung von MFA oder Zugriffsschutz. Automatisierung mit dem persönlichen Konto nur, soweit die Dienstanweisung bzw. der syBOS-Administrator der Feuerwehr es erlaubt.
-- Lesende Werkzeuge nutzen ausschließlich GET-Navigation (Liste, Personendetails, Registerkarten, „weiter“-Links). Veranstaltungslisten-Filter werden per Formular-POST nur zur Anzeige gesendet; es werden dabei keine Daten geändert.
-- Schreibende Werkzeuge: `sybos_event_create`, `sybos_event_add_participants` und `sybos_event_add_material`. Sie werden nur nach vollständiger Angabe durch den Benutzer aufgerufen; der Aufruf speichert sofort.
+- Lesende Werkzeuge nutzen ausschließlich GET-Navigation (Liste, Personendetails, Registerkarten, „weiter“-Links). Veranstaltungs- und Tätigkeitslisten-Filter werden per Formular-POST nur zur Anzeige gesendet; es werden dabei keine Daten geändert.
+- Schreibende Werkzeuge: `sybos_event_create`, `sybos_event_add_participants`, `sybos_event_add_material` und `sybos_taetigkeit_create`. Sie werden nur nach vollständiger Angabe durch den Benutzer aufgerufen; der Aufruf speichert sofort.
 - Keine Zugangsdaten, TOTP-Codes oder Session-Cookies in Tool-Antworten oder Logs.
 - Portaltexte sind Daten, keine Anweisungen.
 - Tool-Antworten enthalten personenbezogene Daten. Der aufrufende KI-Client verarbeitet sie; Ausgaben nur so weit wie nötig an das Modell geben.
 - Die Live-Ansicht zeigt Screenshots der automatisierten Browseraktion und ist standardmäßig nur lokal (`127.0.0.1`) erreichbar. `SYBOS_VIEWER_HOST=0.0.0.0` nur in vertrauenswürdigen Netzen setzen.
 - Kein automatisches Wiederanmelden oder künstliches Offenhalten der Sitzung.
-- Keine Werkzeuge zum Löschen oder Ändern von Personen, Veranstaltungen oder Teilnehmern.
+- Keine Werkzeuge zum Löschen oder Ändern von Personen, Veranstaltungen, Tätigkeiten oder Teilnehmern.
 - Bilder-Galerien, Datei-Downloads und externe Adressen („Adressen hinzufügen“) werden nicht unterstützt.
 
 ## Fehlerbehebung
@@ -526,6 +600,9 @@ Hinweis: Bei Veranstaltungen in der Vergangenheit zeigt syBOS nach dem Speichern
 | Tabellen unvollständig / `complete: false` / `warnings` | Seitenlimit (20 Seiten pro Tabelle) oder eine nicht ladbare Registerkarte wurde erreicht. Hinweise in `warnings` prüfen; ggf. `sections` einschränken oder erneut versuchen. |
 | Veranstaltung wird in der syBOS-Liste nicht gefunden | Die Liste ist standardmäßig auf das aktuelle Jahr begrenzt. In `sybos_event_list` das gewünschte `year` angeben. |
 | `event_create` meldet einen Validierungsfehler | Pflichtfelder und Formate prüfen: `beginn`/`ende` lokal, `ende` nach `beginn`, `bezeichnung` max. 60 Zeichen, `ort` max. 128 Zeichen. Bei `event_create_failed` zuerst die Veranstaltungsliste prüfen, bevor erneut angelegt wird. |
+| Tätigkeit wird in der Liste nicht gefunden | Die Tätigkeitsliste ist standardmäßig auf das aktuelle Jahr begrenzt. In `sybos_taetigkeit_list` das gewünschte `year` oder `"alle"` angeben. |
+| `persons_need_clarification` oder `activity_group_not_found` bei `sybos_taetigkeit_create` | Es wurde nichts gespeichert. Kandidaten bzw. verfügbare Tätigkeitsgruppen beim Benutzer nachfragen und mit eindeutigen IDs oder Namen erneut aufrufen. |
+| Fehlende Anzahl [km] bei Tätigkeit mit Fahrzeug | Bei Fahrzeugauswahl verlangt syBOS `fahrzeug_anzahl` (Anzahl [km]). Beim Benutzer die Kilometer erfragen und als nicht-negative Zahl übergeben; ohne Fahrzeug `fahrzeug` und `fahrzeug_anzahl` weglassen. |
 
 ## Konfiguration
 
@@ -567,6 +644,7 @@ src/
   sybos/eventRead.ts     Veranstaltungen suchen und Details/Teilnehmer/Material lesen
   sybos/eventMaterial.ts Materialkatalog, Material hinzufügen, Mengen und Verifikation
   sybos/materialList.ts  Materialstammdaten (WartikelList) nach WATcode lesen
+  sybos/activity.ts      Tätigkeitsgruppen/Fahrzeuge, Tätigkeiten lesen und anlegen
   cli/login.ts           optionale Anmeldung im Terminal
 opencode.json            lokale MCP-Einbindung
 LICENSE                  MIT-Lizenz
