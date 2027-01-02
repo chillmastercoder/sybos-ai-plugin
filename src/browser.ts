@@ -1,4 +1,6 @@
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { chromium, type BrowserContext, type Page } from "playwright-core";
 import {
   BASE_URL,
@@ -17,6 +19,208 @@ export interface AuthStatus {
   state: AuthState;
   checkedAt: string;
   message: string;
+}
+
+/** Input for the terminal-driven (headless) login. Secrets are only kept in memory for this call. */
+export interface TerminalLoginInput {
+  username?: string;
+  password?: string;
+  totp?: string;
+}
+
+export type TerminalLoginState = "authenticated" | "mfa_required" | "login_failed" | "unknown";
+
+export interface TerminalLoginResult {
+  authenticated: boolean;
+  state: TerminalLoginState;
+  checkedAt: string;
+  message: string;
+}
+
+const LOGIN_TARGET_ATTR = "data-sybos-login-target";
+const LOGIN_SUBMIT_ATTR = "data-sybos-login-submit";
+const OTP_ATTRIBUTE_RE = /otp|totp|mfa|2fa|einmal|code|token|bestaetigung|bestätigung|confirm/i;
+
+async function markLoginInput(page: Page, kind: "username" | "password"): Promise<boolean> {
+  return page.evaluate(
+    ({ kind, attr }) => {
+      const visible = (el: Element): boolean => {
+        const htmlEl = el as HTMLElement;
+        const style = window.getComputedStyle(htmlEl);
+        const rect = htmlEl.getBoundingClientRect();
+        return (
+          !(htmlEl as HTMLInputElement).disabled &&
+          style.display !== "none" &&
+          style.visibility !== "hidden" &&
+          Number(style.opacity) !== 0 &&
+          rect.width > 0 &&
+          rect.height > 0
+        );
+      };
+      document.querySelectorAll(`[${attr}]`).forEach((el) => el.removeAttribute(attr));
+      const inputs = Array.from(document.querySelectorAll("input")).filter(visible) as HTMLInputElement[];
+      let target: HTMLInputElement | undefined;
+      if (kind === "password") {
+        target = inputs.find((input) => input.type === "password");
+      } else {
+        const candidates = inputs.filter(
+          (input) =>
+            ["text", "email", "tel", "number", ""].includes(input.type) &&
+            !/otp|totp|mfa|2fa|einmal|code|token/i.test(
+              `${input.name} ${input.id} ${input.getAttribute("autocomplete") ?? ""} ${input.placeholder}`,
+            ),
+        );
+        const score = (input: HTMLInputElement): number => {
+          const meta = `${input.name} ${input.id} ${input.placeholder} ${input.getAttribute("aria-label") ?? ""}`;
+          let value = 0;
+          if ((input.getAttribute("autocomplete") ?? "").toLowerCase() === "username") value += 10;
+          if (/user|login|benutzer|email|mail|kennung|account/i.test(meta)) value += 5;
+          if (input.type === "email") value += 3;
+          return value;
+        };
+        target = [...candidates].sort((a, b) => score(b) - score(a))[0];
+      }
+      if (!target) {
+        return false;
+      }
+      target.setAttribute(attr, kind);
+      return true;
+    },
+    { kind, attr: LOGIN_TARGET_ATTR },
+  );
+}
+
+/**
+ * Marks the OTP input on an MFA page or on a combined login form. On the login form only a field
+ * with a clear OTP marker is accepted; on an MFA page the best visible empty text field is used.
+ */
+async function markOtpInput(page: Page, allowFallback: boolean): Promise<boolean> {
+  return page.evaluate(
+    ({ attr, otpSource, allowFallback: fallback }) => {
+      const visible = (el: Element): boolean => {
+        const htmlEl = el as HTMLElement;
+        const style = window.getComputedStyle(htmlEl);
+        const rect = htmlEl.getBoundingClientRect();
+        return (
+          !(htmlEl as HTMLInputElement).disabled &&
+          style.display !== "none" &&
+          style.visibility !== "hidden" &&
+          Number(style.opacity) !== 0 &&
+          rect.width > 0 &&
+          rect.height > 0
+        );
+      };
+      document.querySelectorAll(`[${attr}="otp"]`).forEach((el) => el.removeAttribute(attr));
+      const otpRe = new RegExp(otpSource, "i");
+      const inputs = Array.from(document.querySelectorAll("input")).filter(
+        (input) => visible(input) && ["text", "tel", "number", ""].includes((input as HTMLInputElement).type),
+      ) as HTMLInputElement[];
+      const scored = inputs.map((input) => {
+        const meta = `${input.name} ${input.id} ${input.placeholder} ${input.getAttribute("aria-label") ?? ""} ${input.getAttribute("autocomplete") ?? ""}`;
+        let score = 0;
+        if (otpRe.test(meta)) score += 10;
+        const maxLength = input.getAttribute("maxlength");
+        if (maxLength === "6" || maxLength === "8") score += 4;
+        if ((input.getAttribute("autocomplete") ?? "").toLowerCase() === "one-time-code") score += 8;
+        if (input.value.trim() === "") score += 2;
+        else score -= 4;
+        return { input, score };
+      });
+      scored.sort((a, b) => b.score - a.score);
+      const best = scored[0];
+      if (best && (best.score >= 6 || (fallback && inputs.length > 0))) {
+        best.input.setAttribute(attr, "otp");
+        return true;
+      }
+      return false;
+    },
+    { attr: LOGIN_TARGET_ATTR, otpSource: OTP_ATTRIBUTE_RE.source, allowFallback },
+  );
+}
+
+async function submitLoginForm(page: Page): Promise<void> {
+  const marked = await page.evaluate((attr) => {
+    const visible = (el: Element): boolean => {
+      const htmlEl = el as HTMLElement;
+      const style = window.getComputedStyle(htmlEl);
+      const rect = htmlEl.getBoundingClientRect();
+      return (
+        !(htmlEl as HTMLButtonElement).disabled &&
+        style.display !== "none" &&
+        style.visibility !== "hidden" &&
+        Number(style.opacity) !== 0 &&
+        rect.width > 0 &&
+        rect.height > 0
+      );
+    };
+    document.querySelectorAll(`[${attr}]`).forEach((el) => el.removeAttribute(attr));
+    const candidates = Array.from(
+      document.querySelectorAll('button, input[type="submit"], input[type="button"], a[role="button"]'),
+    ).filter(visible) as HTMLElement[];
+    const label = (el: HTMLElement): string =>
+      `${(el as HTMLInputElement).value ?? ""} ${el.innerText ?? ""} ${el.getAttribute("aria-label") ?? ""}`.trim();
+    const preferred = candidates.find((el) =>
+      /anmelden|einloggen|login|weiter|next|bestätigen|bestaetigen|absenden|continue|einloggen/i.test(label(el)),
+    );
+    const submit = preferred ?? candidates.find((el) => (el as HTMLButtonElement).type === "submit") ?? candidates[0];
+    if (!submit) {
+      return false;
+    }
+    submit.setAttribute(attr, "1");
+    return true;
+  }, LOGIN_SUBMIT_ATTR);
+
+  if (marked) {
+    const button = page.locator(`[${LOGIN_SUBMIT_ATTR}="1"]`).first();
+    try {
+      await button.click({ timeout: 5_000 });
+    } catch {
+      await button.evaluate((el) => (el as HTMLElement).click()).catch(() => undefined);
+    }
+  } else {
+    await page.keyboard.press("Enter").catch(() => undefined);
+  }
+}
+
+/** Reads short visible error messages from the login/MFA page without exposing the whole page. */
+async function extractLoginError(page: Page): Promise<string | null> {
+  try {
+    return await page.evaluate(() => {
+      const visible = (el: Element): boolean => {
+        const htmlEl = el as HTMLElement;
+        const style = window.getComputedStyle(htmlEl);
+        const rect = htmlEl.getBoundingClientRect();
+        return style.display !== "none" && style.visibility !== "hidden" && rect.width > 0 && rect.height > 0;
+      };
+      const clean = (value: string | null | undefined): string =>
+        (value ?? "").replace(/\u00a0/g, " ").replace(/\s+/g, " ").trim();
+      const selectors = [
+        '[role="alert"]',
+        ".alert",
+        ".error",
+        ".fehler",
+        ".validation-advice",
+        '[class*="error" i]',
+        '[class*="fehler" i]',
+        '[id*="error" i]',
+        '[id*="fehler" i]',
+      ];
+      for (const selector of selectors) {
+        for (const el of Array.from(document.querySelectorAll(selector))) {
+          if (!visible(el)) {
+            continue;
+          }
+          const text = clean((el as HTMLElement).innerText).slice(0, 240);
+          if (text && !/^(fehler|error)$/i.test(text)) {
+            return text;
+          }
+        }
+      }
+      return null;
+    });
+  } catch {
+    return null;
+  }
 }
 
 interface PageSignals {
@@ -61,6 +265,59 @@ function ensureGuiEnvironment(): void {
   if (!process.env.WAYLAND_DISPLAY && process.env.XDG_RUNTIME_DIR) {
     if (fs.existsSync(`${process.env.XDG_RUNTIME_DIR}/wayland-0`)) {
       process.env.WAYLAND_DISPLAY = "wayland-0";
+    }
+  }
+}
+
+/**
+ * Chromium leaves SingletonLock/Socket/Cookie symlinks in the profile when the container is
+ * stopped or recreated. Docker changes the hostname on every recreate, so the lock points to a
+ * host/pid that no longer exists and the next launch would wrongly report "profile already in
+ * use". Remove those symlinks only if the owning Chromium process is verifiably gone; an active
+ * Chromium on the same host is never disturbed.
+ */
+function cleanupStaleProfileLocks(profileDir: string): void {
+  const lockPath = path.join(profileDir, "SingletonLock");
+  let target: string;
+  try {
+    target = fs.readlinkSync(lockPath);
+  } catch {
+    return; // no lock (or not a symlink) – nothing to clean
+  }
+  const match = /^(.*)-(\d+)$/.exec(target);
+  if (!match) {
+    return;
+  }
+  const lockHost = match[1];
+  const pid = Number(match[2]);
+
+  let active = false;
+  if (lockHost === os.hostname() && Number.isInteger(pid) && pid > 0) {
+    try {
+      process.kill(pid, 0);
+      active = true;
+      // Guard against PID reuse: on Linux verify that the process is actually Chromium.
+      try {
+        const cmdline = fs.readFileSync(`/proc/${pid}/cmdline`, "utf8");
+        if (cmdline !== "" && !/chrom/i.test(cmdline)) {
+          active = false;
+        }
+      } catch {
+        // /proc not available – keep the conservative assumption.
+      }
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      active = code === "EPERM";
+    }
+  }
+
+  if (!active) {
+    for (const name of ["SingletonLock", "SingletonSocket", "SingletonCookie"]) {
+      try {
+        fs.rmSync(path.join(profileDir, name), { force: true });
+      } catch {
+        // Best effort; the browser launch below will surface real errors.
+      }
     }
   }
 }
@@ -262,6 +519,8 @@ export class SybosBrowser {
       // Best effort; launching will surface a real filesystem error if needed.
     }
 
+    cleanupStaleProfileLocks(PROFILE_DIR);
+
     if (!fs.existsSync(CHROME_PATH)) {
       throw new Error(
         `Chrome wurde unter ${CHROME_PATH} nicht gefunden. Setze SYBOS_CHROME_PATH auf den richtigen Pfad.`,
@@ -280,7 +539,12 @@ export class SybosBrowser {
         viewport: headless ? HEADLESS_VIEWPORT : null,
         locale: "de-AT",
         timezoneId: "Europe/Vienna",
-        args: ["--disable-dev-shm-usage", "--no-first-run", "--no-default-browser-check"],
+        args: [
+          "--disable-dev-shm-usage",
+          "--no-first-run",
+          "--no-default-browser-check",
+          ...(process.env.SYBOS_NO_SANDBOX === "1" ? ["--no-sandbox", "--disable-setuid-sandbox"] : []),
+        ],
       });
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
@@ -612,6 +876,272 @@ export class SybosBrowser {
         }
         await new Promise((resolve) => setTimeout(resolve, 1000));
       }
+    });
+  }
+
+  /* ------------------------------------------------------------------------ */
+  /* Terminal-driven login (headless, credentials passed in memory only)       */
+  /* ------------------------------------------------------------------------ */
+
+  private async waitForLoginOutcome(
+    step: "login" | "mfa",
+    timeoutMs: number,
+  ): Promise<{ state: AuthState; page: Page | null; errorText: string | null }> {
+    const started = Date.now();
+    while (Date.now() - started < timeoutMs) {
+      const current = await this.readState();
+      if (current.state === "unknown") {
+        // Navigation in progress or a portal page without a recognized marker. Give the page a
+        // moment to settle; the session is verified explicitly afterwards.
+        if (Date.now() - started < 2_500) {
+          await pageSettle(300);
+          continue;
+        }
+        return { ...current, errorText: null };
+      }
+      const waiting = step === "login" ? current.state === "login_required" : current.state === "mfa_required";
+      if (!waiting) {
+        return { ...current, errorText: null };
+      }
+      if (Date.now() - started > 1_800) {
+        const errorText = current.page ? await extractLoginError(current.page) : null;
+        if (errorText) {
+          return { ...current, errorText };
+        }
+      }
+      await pageSettle(250);
+    }
+    const current = await this.readState();
+    return {
+      ...current,
+      errorText: current.page ? await extractLoginError(current.page) : null,
+    };
+  }
+
+  /**
+   * Verifies the fresh session directly in the current headless context by opening the personal
+   * list. The context stays open afterwards so subsequent syBOS operations can reuse the session
+   * immediately (and so session-only cookies are not lost by a premature browser restart).
+   */
+  private async finalizeTerminalLogin(): Promise<TerminalLoginResult> {
+    try {
+      const page = await this.goto(PERSONAL_LIST_URL);
+      await pageSettle(700);
+      const { state } = await this.readState();
+      if (state === "authenticated") {
+        return {
+          authenticated: true,
+          state: "authenticated",
+          checkedAt: new Date().toISOString(),
+          message: "Bei syBOS angemeldet. Die Sitzung wurde im Browserprofil gespeichert.",
+        };
+      }
+      // The context may have landed on a portal without a recognized marker; retry once via root.
+      await page.goto(BASE_URL, { waitUntil: "domcontentloaded" }).catch(() => undefined);
+      await pageSettle(700);
+      const retry = await this.readState();
+      if (retry.state === "authenticated") {
+        return {
+          authenticated: true,
+          state: "authenticated",
+          checkedAt: new Date().toISOString(),
+          message: "Bei syBOS angemeldet. Die Sitzung wurde im Browserprofil gespeichert.",
+        };
+      }
+      await this.closeContext();
+      return {
+        authenticated: false,
+        state: "login_failed",
+        checkedAt: new Date().toISOString(),
+        message: `Die Anmeldung konnte nicht bestätigt werden (Status: ${retry.state}).`,
+      };
+    } catch (error) {
+      await this.closeContext().catch(() => undefined);
+      return {
+        authenticated: false,
+        state: "login_failed",
+        checkedAt: new Date().toISOString(),
+        message: `Die Anmeldung konnte nicht überprüft werden: ${error instanceof Error ? error.message : String(error)}`,
+      };
+    }
+  }
+
+  private async submitTerminalMfa(page: Page | null, totp?: string): Promise<TerminalLoginResult> {
+    if (!totp || totp.trim() === "") {
+      return {
+        authenticated: false,
+        state: "mfa_required",
+        checkedAt: new Date().toISOString(),
+        message: "MFA-Code erforderlich. Bitte den aktuellen 6-stelligen TOTP-Code eingeben.",
+      };
+    }
+    const code = totp.replace(/\s+/g, "");
+    if (!/^\d{6}$/.test(code)) {
+      return {
+        authenticated: false,
+        state: "mfa_required",
+        checkedAt: new Date().toISOString(),
+        message: "Der MFA-Code muss aus genau 6 Ziffern bestehen.",
+      };
+    }
+
+    let target = page && !page.isClosed() ? page : (await this.readState()).page;
+    if (!target || target.isClosed()) {
+      target = await this.getPage();
+    }
+    if (!(await markOtpInput(target, true))) {
+      await this.closeContext();
+      return {
+        authenticated: false,
+        state: "login_failed",
+        checkedAt: new Date().toISOString(),
+        message: "Das MFA-Eingabefeld konnte nicht gefunden werden.",
+      };
+    }
+    await target.locator(`[${LOGIN_TARGET_ATTR}="otp"]`).first().fill(code);
+    await submitLoginForm(target);
+    const outcome = await this.waitForLoginOutcome("mfa", 15_000);
+    if (outcome.state === "authenticated" || outcome.state === "unknown") {
+      return this.finalizeTerminalLogin();
+    }
+    await this.closeContext();
+    return {
+      authenticated: false,
+      state: "login_failed",
+      checkedAt: new Date().toISOString(),
+      message: outcome.errorText
+        ? `Der MFA-Code wurde nicht akzeptiert: ${outcome.errorText}`
+        : "Der MFA-Code wurde nicht akzeptiert oder ist abgelaufen.",
+    };
+  }
+
+  /**
+   * Interactive terminal login without a visible browser window. The caller collects username,
+   * password (and, when requested, the current TOTP code) on the command line and passes them in.
+   * Nothing is logged or persisted except the regular Chrome profile session cookies.
+   *
+   * Call first with username + password. If the result is `mfa_required`, call again with `totp`.
+   */
+  async loginWithCredentials(input: TerminalLoginInput): Promise<TerminalLoginResult> {
+    return this.runExclusive(async () => {
+      const failed = (message: string, state: TerminalLoginState = "login_failed"): TerminalLoginResult => ({
+        authenticated: false,
+        state,
+        checkedAt: new Date().toISOString(),
+        message,
+      });
+
+      try {
+        await this.openContext(true);
+        let current = await this.readState();
+
+        // A fresh credential attempt while an old MFA prompt is still open (e.g. after the user
+        // aborted the CLI with Ctrl+C) must restart from the login form instead of reusing it.
+        if (current.state === "mfa_required" && input.username && input.password !== undefined) {
+          await this.closeContext();
+          await this.openContext(true);
+          await this.goto(BASE_URL);
+          await pageSettle(900);
+          current = await this.readState();
+        }
+
+        if (current.state === "unknown") {
+          await this.goto(BASE_URL);
+          await pageSettle(900);
+          current = await this.readState();
+        }
+        if (current.state === "authenticated") {
+          return this.finalizeTerminalLogin();
+        }
+        if (current.state === "mfa_required") {
+          return this.submitTerminalMfa(current.page, input.totp);
+        }
+        if (current.state !== "login_required") {
+          await this.closeContext();
+          return failed("Die syBOS-Anmeldeseite konnte nicht erkannt werden.", "unknown");
+        }
+        if (!input.username || input.password === undefined) {
+          return failed("Benutzername und Passwort erforderlich.", "login_failed");
+        }
+
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          current = await this.readState();
+          if (current.state === "authenticated") {
+            return this.finalizeTerminalLogin();
+          }
+          if (current.state === "mfa_required") {
+            return this.submitTerminalMfa(current.page, input.totp);
+          }
+          if (current.state !== "login_required") {
+            await pageSettle(500);
+            current = await this.readState();
+          }
+          if (current.state === "authenticated" || current.state === "mfa_required") {
+            continue;
+          }
+          if (current.state !== "login_required") {
+            await this.closeContext();
+            return failed("Die Anmeldeseite hat sich unerwartet verändert.", "unknown");
+          }
+
+          const page = current.page && !current.page.isClosed() ? current.page : await this.getPage();
+
+          if (await markLoginInput(page, "username")) {
+            await page.locator(`[${LOGIN_TARGET_ATTR}="username"]`).first().fill(input.username);
+            await pageSettle(150);
+          }
+          if (await markLoginInput(page, "password")) {
+            await page.locator(`[${LOGIN_TARGET_ATTR}="password"]`).first().fill(input.password);
+          } else if (attempt === 1) {
+            await this.closeContext();
+            return failed("Das Passwortfeld konnte nicht gefunden werden.");
+          }
+
+          // Some deployments show the OTP field on the same page as username and password.
+          if (await markOtpInput(page, false)) {
+            if (!input.totp) {
+              return {
+                authenticated: false,
+                state: "mfa_required",
+                checkedAt: new Date().toISOString(),
+                message: "MFA-Code erforderlich. Bitte den aktuellen 6-stelligen TOTP-Code eingeben.",
+              };
+            }
+            const code = input.totp.replace(/\s+/g, "");
+            if (!/^\d{6}$/.test(code)) {
+              return failed("Der MFA-Code muss aus genau 6 Ziffern bestehen.", "mfa_required");
+            }
+            await page.locator(`[${LOGIN_TARGET_ATTR}="otp"]`).first().fill(code);
+          }
+
+          await submitLoginForm(page);
+          const outcome = await this.waitForLoginOutcome("login", 15_000);
+          if (outcome.state === "authenticated" || outcome.state === "unknown") {
+            return this.finalizeTerminalLogin();
+          }
+          if (outcome.state === "mfa_required") {
+            return this.submitTerminalMfa(outcome.page, input.totp);
+          }
+          if (outcome.errorText) {
+            await this.closeContext();
+            return failed(`Anmeldung fehlgeschlagen: ${outcome.errorText}`);
+          }
+          // Still on a login form without an error: maybe a two-step form (username first). Retry once.
+        }
+
+        await this.closeContext();
+        return failed("Anmeldung fehlgeschlagen. Bitte Benutzername und Passwort prüfen.");
+      } catch (error) {
+        await this.closeContext().catch(() => undefined);
+        return failed(`Anmeldung fehlgeschlagen: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    });
+  }
+
+  /** Aborts a terminal login in progress and releases the browser context. */
+  async cancelTerminalLogin(): Promise<void> {
+    await this.runExclusive(async () => {
+      await this.closeContext();
     });
   }
 

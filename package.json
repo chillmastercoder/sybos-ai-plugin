@@ -1,12 +1,23 @@
 {
-  "name": "sybos-mcp",
+  "name": "sybos-ai-plugin",
   "version": "0.9.0",
   "private": true,
-  "description": "Lokaler MCP-Server für syBOS (OÖ Feuerwehren): Personal-, Veranstaltungs-, Material- und Tätigkeitsdaten lesen, Veranstaltungen und Tätigkeiten anlegen.",
+  "description": "Lokaler syBOS-Zugriff (OÖ Feuerwehren) über Chrome: Personal-, Veranstaltungs-, Material- und Tätigkeitsdaten lesen, Veranstaltungen und Tätigkeiten anlegen. Erweitert um Terminal-Login (inkl. TOTP) für den Headless-Betrieb.",
   "license": "MIT",
   "type": "module",
   "engines": {
     "node": ">=22"
+  },
+  "exports": {
+    "./browser": "./dist/browser.js",
+    "./config": "./dist/config.js",
+    "./eventCreate": "./dist/sybos/eventCreate.js",
+    "./eventRead": "./dist/sybos/eventRead.js",
+    "./activity": "./dist/sybos/activity.js",
+    "./personList": "./dist/sybos/personList.js",
+    "./personGet": "./dist/sybos/personGet.js",
+    "./materialList": "./dist/sybos/materialList.js",
+    "./eventMaterial": "./dist/sybos/eventMaterial.js"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",

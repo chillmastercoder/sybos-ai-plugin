@@ -4,6 +4,8 @@ Lokaler MCP-Server für das syBOS-Portal der OÖ Feuerwehren (`https://sybos.ooe
 
 > **Inoffizielles Projekt:** Kein Produkt von SOLARYS oder dem OÖ Landes-Feuerwehrverband. Die Nutzung erfolgt auf eigenes Risiko; Oberfläche und Berechtigungen von syBOS können sich ändern.
 
+> **Bibliotheksnutzung:** Zusätzlich zum MCP-Server exportiert dieses Paket seine Browser- und syBOS-Funktionen als Bibliothek (`exports` in `package.json`). `SybosBrowser.loginWithCredentials()` ermöglicht die komplette Anmeldung inklusive TOTP über die Kommandozeile: Chrome läuft dabei headless, Benutzername/Passwort/TOTP werden nur im Speicher gehalten und die Sitzung wird wie gewohnt im persistenten Chrome-Profil gespeichert. Die MCP-Werkzeuge und das sichtbare Login-Fenster bleiben unverändert nutzbar.
+
 Der Server steuert Google Chrome über Playwright. Automatisierte Aufrufe laufen standardmäßig in einem **unsichtbaren Hintergrund-Chrome (headless)**, damit keine Fenster den Fokus nehmen, der Cursor springt oder die Maus wegbewegt wird. Nur wenn eine Anmeldung nötig ist, öffnet sich ein sichtbares Chrome-Fenster für Passwort und TOTP; danach schließt es sich wieder. Wer trotzdem zusehen möchte, öffnet im normalen Browser die lokale **Live-Ansicht** unter `http://localhost:3847/` – ein Screenshot-Stream ohne Fokusklau. Benutzername, Passwort und der 6-stellige TOTP-Code aus einer Authenticator-App werden **immer vom Benutzer direkt im Browser** eingegeben. Der MCP-Server liest, speichert oder protokolliert diese Zugangsdaten nicht.
 
 ## Schnellstart
